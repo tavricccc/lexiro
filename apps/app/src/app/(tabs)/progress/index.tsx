@@ -1,14 +1,19 @@
 import { router } from "expo-router";
 import { useMemo, useState } from "react";
+import { SymbolView } from "expo-symbols";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
+import { RoundRow, useSetNames } from "@/components/practice/round-row";
 import { SyncRefreshControl } from "@/components/sync-refresh-control";
 import { AnimatedNumber } from "@/components/ui/animated-number";
 import { Button } from "@/components/ui/button";
 import { EmptyState, Panel, Screen, SectionTitle, Tile } from "@/components/ui/layout";
+import { ListGroup } from "@/components/ui/list";
+import { PressableScale } from "@/components/ui/pressable-scale";
 import { ProgressBar } from "@/components/ui/progress";
 import { calendarDay, PRACTICE_TASKS, shiftDay, streak, type Tally } from "@/core/contract";
 import { FAMILIARITY_LABELS, TASK_LABELS } from "@/core/domain/labels";
+import { useRounds } from "@/data/history";
 import { useLearning } from "@/data/learning";
 import { haptics } from "@/lib/haptics";
 import { colors, latin, radius, type } from "@/lib/theme";
@@ -16,6 +21,36 @@ import { colors, latin, radius, type } from "@/lib/theme";
 const WEEKS = 15;
 const percent = (tally?: Tally) =>
   tally?.answered ? Math.round((tally.correct / tally.answered) * 100) : null;
+
+/** The last few rounds, the way into the whole history. */
+function RecentRounds() {
+  const { rounds } = useRounds();
+  const names = useSetNames();
+  if (!rounds.length) return null;
+  return (
+    <ListGroup
+      title="練習紀錄"
+      aside={
+        <PressableScale
+          accessibilityRole="link"
+          hitSlop={12}
+          onPress={() => {
+            haptics.select();
+            router.push("/progress/history");
+          }}
+          style={styles.allLink}
+        >
+          <Text style={styles.allText}>全部</Text>
+          <SymbolView name="chevron.right" size={11} weight="semibold" tintColor={colors.accentInk} />
+        </PressableScale>
+      }
+    >
+      {rounds.slice(0, 3).map((round) => (
+        <RoundRow key={round.id} names={names} round={round} />
+      ))}
+    </ListGroup>
+  );
+}
 
 export default function ProgressScreen() {
   const { learning } = useLearning();
@@ -96,6 +131,8 @@ export default function ProgressScreen() {
           </Tile>
         ))}
       </View>
+
+      <RecentRounds />
 
       {/* 15-Week Interactive Heatmap */}
       <Panel>
@@ -221,6 +258,8 @@ export default function ProgressScreen() {
 }
 
 const styles = StyleSheet.create({
+  allLink: { flexDirection: "row", alignItems: "center", gap: 3 },
+  allText: { ...type.hint, fontWeight: "600", color: colors.accentInk },
   metricGrid: {
     flexDirection: "row",
     flexWrap: "wrap",

@@ -12,7 +12,12 @@ import { Segmented } from "@/components/ui/segmented";
 import { SetIcon } from "@/components/ui/set-icon";
 import type { PracticeTask } from "@/core/contract";
 import { TASK_HINTS, TASK_LABELS } from "@/core/domain/labels";
-import { availableTasks, buildRound, type Focus } from "@/core/domain/practice";
+import {
+  availableTasks,
+  buildRound,
+  roundCapacity,
+  type Focus,
+} from "@/core/domain/practice";
 import { newRound } from "@/core/domain/round";
 import { useLearning } from "@/data/learning";
 import { orderedSets, setQuery, useLibrary, usePrefs } from "@/data/queries";
@@ -20,10 +25,14 @@ import { clearRound, loadRound, saveRound } from "@/data/round-store";
 import { haptics } from "@/lib/haptics";
 import { colors, space, type } from "@/lib/theme";
 
-const AMOUNTS = ["10", "20", "30", "50"] as const;
+const AMOUNTS: readonly string[] = ["10", "20", "30", "50"];
 
 export default function PracticeSetupScreen() {
-  const params = useLocalSearchParams<{ set?: string; focus?: string }>();
+  const params = useLocalSearchParams<{
+    set?: string;
+    focus?: string;
+    amount?: string;
+  }>();
   const library = useLibrary();
   const prefs = usePrefs();
   const { learning } = useLearning();
@@ -45,7 +54,10 @@ export default function PracticeSetupScreen() {
   const [focus, setFocus] = useState<Focus>(() =>
     params.focus === "weak" || params.focus === "starred" ? params.focus : "all",
   );
-  const [amount, setAmount] = useState<string>("");
+  // "all" is every card the round can hold; a number past that is not offered.
+  const [amount, setAmount] = useState(() =>
+    params.amount === "all" ? "all" : "",
+  );
   const [error, setError] = useState("");
 
   const sets = useMemo(
@@ -79,9 +91,28 @@ export default function PracticeSetupScreen() {
     return kept.length ? kept : [available[0]];
   }, [available, tasks]);
 
-  const size =
+  const capacity = useMemo(
+    () =>
+      loaded && activeTasks.length
+        ? roundCapacity({ contents: data, tasks: activeTasks, focus, learning })
+        : null,
+    [loaded, data, activeTasks, focus, learning],
+  );
+  const offered =
+    capacity === null
+      ? AMOUNTS
+      : AMOUNTS.filter((value) => Number(value) < capacity);
+  const wanted =
     amount ||
-    String(AMOUNTS.find((value) => Number(value) >= (prefs.data?.practiceSize ?? 20)) ?? "20");
+    AMOUNTS.find((value) => Number(value) >= (prefs.data?.practiceSize ?? 20)) ||
+    "all";
+  const size = offered.includes(wanted) ? wanted : "all";
+  const empty =
+    capacity === 0
+      ? focus === "starred"
+        ? "選的單字集裡沒有標星的單字。"
+        : "這些題型在選的單字集裡沒有可以出的題目。"
+      : "";
 
   if (library.data && !sets.length) {
     return (
@@ -124,7 +155,7 @@ export default function PracticeSetupScreen() {
     const items = buildRound({
       contents: data,
       tasks: activeTasks,
-      amount: Number(size),
+      amount: size === "all" ? Infinity : Number(size),
       focus,
       learning,
     });
@@ -242,13 +273,17 @@ export default function PracticeSetupScreen() {
           <Segmented
             value={size}
             onChange={setAmount}
-            options={AMOUNTS.map((value) => ({ value, label: `${value} 題` }))}
+            disabled={!capacity}
+            options={[
+              ...offered.map((value) => ({ value, label: value })),
+              { value: "all", label: capacity ? `全部 ${capacity}` : "全部" },
+            ]}
           />
         </View>
 
-        {error ? (
+        {error || empty ? (
           <Text style={styles.error} accessibilityRole="alert">
-            {error}
+            {error || empty}
           </Text>
         ) : null}
       </Screen>
@@ -263,7 +298,7 @@ export default function PracticeSetupScreen() {
               label="開始練習"
               icon="play.fill"
               size="lg"
-              disabled={!loaded || !activeTasks.length}
+              disabled={!capacity}
               haptic="confirm"
               onPress={start}
               style={styles.startBtn}

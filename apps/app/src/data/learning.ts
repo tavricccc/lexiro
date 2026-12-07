@@ -12,6 +12,7 @@ import {
 import { syncStorage } from "@/platform/install";
 import { api, ApiError } from "./api";
 import { currentAccount } from "./auth";
+import { flushRounds } from "./history";
 import { isOnline, onReconnect } from "./network";
 import { keys, queryClient, useLearningRemote } from "./queries";
 
@@ -78,14 +79,21 @@ export async function flushAnswers(): Promise<void> {
       );
     }
     try {
+      let own: boolean | null = null;
       await api("/learning/answers", {
         method: "POST",
         json: { batchId: batch.batchId, answers: batch.answers },
+        onProgress: (value) => (own = value),
       });
-      queryClient.setQueryData<Learning>(
-        keys.learning,
-        (cached) => cached && applyAnswers(cached, batch.answers),
-      );
+      // Only this device practised since the learning it holds: fold the batch
+      // in before dropping it from the queue. Otherwise the refetch the
+      // progress counter started brings it, and folding would count it twice.
+      if (own !== false) {
+        queryClient.setQueryData<Learning>(
+          keys.learning,
+          (cached) => cached && applyAnswers(cached, batch.answers),
+        );
+      }
       write(
         uid,
         read(uid).filter((entry) => entry.batchId !== batch.batchId),
@@ -138,14 +146,20 @@ export function useLearning(): { learning: Learning; loading: boolean } {
   return { learning, loading: remote.isPending };
 }
 
-/** Flushes queued answers immediately on launch, foreground resume, and network reconnect. */
+/** Answers first, then finished rounds: a round's answers count before it shows in the history. */
+export async function flushPractice() {
+  await flushAnswers();
+  await flushRounds();
+}
+
+/** Flushes queued answers and rounds on launch, foreground resume, and network reconnect. */
 export function useAnswerFlush(enabled: boolean) {
   useEffect(() => {
     if (!enabled) return;
-    void flushAnswers();
-    const unsubNet = onReconnect(() => void flushAnswers());
+    void flushPractice();
+    const unsubNet = onReconnect(() => void flushPractice());
     const appSub = AppState.addEventListener("change", (next) => {
-      if (next === "active") void flushAnswers();
+      if (next === "active") void flushPractice();
     });
     return () => {
       unsubNet();

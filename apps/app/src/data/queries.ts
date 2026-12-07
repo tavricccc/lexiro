@@ -4,6 +4,7 @@ import {
   hydrate,
   useQuery,
   type DehydratedState,
+  type QueryKey,
 } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 import { AppState } from "react-native";
@@ -25,7 +26,12 @@ import {
   keys as storedKeys,
   setMany,
 } from "@/platform/kv";
-import { api, ApiError, setRevisionListener } from "./api";
+import {
+  api,
+  ApiError,
+  setProgressListener,
+  setRevisionListener,
+} from "./api";
 import { currentAccount } from "./auth";
 import { isOnline, onReconnect } from "./network";
 
@@ -61,6 +67,8 @@ export const keys = {
   share: (setId: string) => ["share", setId] as const,
   connections: ["connections"] as const,
   activeRoom: ["rooms", "active"] as const,
+  rounds: ["rounds"] as const,
+  round: (id: string) => ["round", id] as const,
 };
 
 /**
@@ -108,14 +116,23 @@ export const useLibrary = () => useQuery(libraryQuery);
 export const useSet = (id: string) =>
   useQuery({ ...setQuery(id), enabled: Boolean(id) });
 
+/**
+ * Learning and prefs change only through the progress counter, which the
+ * revision watch follows, so they are never refetched just for being old.
+ */
 export const useLearningRemote = () =>
   useQuery({
     queryKey: keys.learning,
     queryFn: () => api<Learning>("/learning"),
+    staleTime: Infinity,
   });
 
 export const usePrefs = () =>
-  useQuery({ queryKey: keys.prefs, queryFn: () => api<Prefs>("/prefs") });
+  useQuery({
+    queryKey: keys.prefs,
+    queryFn: () => api<Prefs>("/prefs"),
+    staleTime: Infinity,
+  });
 
 export function orderedSets(sets: SetSummary[]): SetSummary[] {
   return [...sets].sort(
@@ -219,6 +236,38 @@ export async function syncLibrary(): Promise<void> {
     .catch(() => {});
 }
 
+// ---- progress: practice moves a counter of its own ----
+
+/** Reads that show practice, goal or prefs; they follow the progress counter. */
+const PROGRESS_KEYS: QueryKey[] = [keys.learning, keys.rounds, keys.prefs];
+
+/**
+ * Called by `api` for every practice write (answers, rounds, goal, prefs).
+ * Learning carries the progress it was read at: when the write moved straight
+ * on from it, the write was this device's alone and the caller patches the
+ * cache; otherwise someone else practised too and the reads are refetched.
+ */
+function noteProgress(before: number, after: number): boolean {
+  const cached = queryClient.getQueryData<Learning>(keys.learning);
+  if (cached && cached.revision === before) {
+    queryClient.setQueryData<Learning>(keys.learning, {
+      ...cached,
+      revision: after,
+    });
+    return true;
+  }
+  void refreshProgress();
+  return false;
+}
+setProgressListener(noteProgress);
+
+/** Another device practised, set a goal or changed prefs: what shows it is read again. */
+export async function refreshProgress() {
+  await Promise.all(
+    PROGRESS_KEYS.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+  );
+}
+
 const sameSummary = (a: SetSummary, b: SetSummary) =>
   a.name === b.name &&
   a.folderId === b.folderId &&
@@ -232,8 +281,8 @@ const sameSummary = (a: SetSummary, b: SetSummary) =>
  * Reads the library index, then reconciles the cached sets with it: a set
  * whose `updatedAt` moved is refetched if on screen and marked stale if not,
  * unless this device made that change and nobody else wrote since, when it
- * only takes its new summary. Starred words, learning and prefs refetch only
- * when something they show may have changed.
+ * only takes its new summary. Starred words refetch only when something
+ * they show may have changed.
  */
 async function fetchLibrary(): Promise<LibraryIndex> {
   const known = queryClient.getQueryData<LibraryIndex>(keys.library)?.revision;
@@ -288,12 +337,6 @@ async function reconcile(
   if ((!quiet && known !== undefined) || anyChanged) {
     work.push(queryClient.invalidateQueries({ queryKey: keys.starred }));
   }
-  if (!quiet && known !== undefined) {
-    work.push(
-      queryClient.invalidateQueries({ queryKey: keys.learning }),
-      queryClient.invalidateQueries({ queryKey: keys.prefs }),
-    );
-  }
   await Promise.all(work);
 }
 
@@ -312,9 +355,11 @@ export async function refreshAll() {
 export const invalidate = refreshAll;
 
 /**
- * Watches for library edits made by another device or an AI Agent. Polls
- * `/revision` every 30s while foregrounded and online, and checks immediately on
- * foreground resume or network reconnect.
+ * Watches for library edits made by another device or an AI Agent, and for
+ * practice on another device. Polls `/revision` every 30s while foregrounded
+ * and online, and checks immediately on foreground resume or network
+ * reconnect: a moved library revision syncs the index and the sets it shows
+ * changed; moved progress refetches learning, rounds and prefs.
  */
 export function useRevisionWatch(enabled: boolean) {
   useEffect(() => {
@@ -324,8 +369,15 @@ export function useRevisionWatch(enabled: boolean) {
       if (stopped || AppState.currentState !== "active" || !isOnline()) return;
       const cached = queryClient.getQueryData<LibraryIndex>(keys.library);
       try {
-        const { revision } = await api<{ revision: number }>("/revision");
-        if (!cached || revision !== cached.revision) await syncLibrary();
+        const { revision, progress } = await api<{
+          revision: number;
+          progress: number;
+        }>("/revision");
+        const learning = queryClient.getQueryData<Learning>(keys.learning);
+        await Promise.all([
+          !cached || revision !== cached.revision ? syncLibrary() : null,
+          learning && learning.revision !== progress ? refreshProgress() : null,
+        ]);
       } catch {
         // Next poll or foreground resume will retry.
       }
@@ -351,7 +403,15 @@ export function useRevisionWatch(enabled: boolean) {
  * Each query is stored under its own key and written only when its data
  * changed, so one starred word does not rewrite every set on disk.
  */
-const PERSISTED = new Set(["library", "set", "learning", "prefs", "starred"]);
+const PERSISTED = new Set([
+  "library",
+  "set",
+  "learning",
+  "prefs",
+  "starred",
+  "rounds",
+  "round",
+]);
 const entryPrefix = (uid: string) => `lexiro:q:${uid}:`;
 const legacyKey = (uid: string) => `lexiro:cache:${uid}`;
 type DehydratedQuery = DehydratedState["queries"][number];
@@ -393,15 +453,12 @@ export async function startPersistence(uid: string) {
     // Unreadable cache is rebuilt cleanly from network.
   }
   void del(legacyKey(uid)).catch(() => {});
-  // What is on screen without a cached answer loads now, as do learning and
-  // prefs (today's numbers move with the date); the library and its sets are
-  // checked against the revision by the revision watch.
+  // What is on screen without a cached answer loads now; the library, its
+  // sets and everything practice shows are checked against the counters by
+  // the revision watch.
   void queryClient.refetchQueries({
     type: "active",
-    predicate: (query) =>
-      query.state.data === undefined ||
-      (["learning", "prefs"].includes(String(query.queryKey[0])) &&
-        query.isStale()),
+    predicate: (query) => query.state.data === undefined,
   });
 
   let timer: ReturnType<typeof setTimeout> | undefined;

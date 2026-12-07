@@ -5,7 +5,7 @@ import { Panel, Screen } from "@/components/ui/layout";
 import { ActionRow, ListGroup, ListRow } from "@/components/ui/list";
 import { api, errorMessage } from "@/data/api";
 import { deleteAccount, SignInCancelled, signOut, useAuth } from "@/data/auth";
-import { flushAnswers, usePendingAnswers } from "@/data/learning";
+import { flushPractice, usePendingAnswers } from "@/data/learning";
 import { useOnline } from "@/data/network";
 import { refreshAll } from "@/data/queries";
 import { haptics } from "@/lib/haptics";
@@ -23,7 +23,7 @@ export default function AccountScreen() {
   const sync = async () => {
     setSyncing(true);
     try {
-      await flushAnswers();
+      await flushPractice();
       await refreshAll();
       haptics.success();
       toast.success("已同步最新資料");

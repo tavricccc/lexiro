@@ -101,6 +101,7 @@ export default function StarredScreen() {
                   params: {
                     set: shown.map((g) => g.set.id).join(","),
                     focus: "starred",
+                    amount: "all",
                   },
                 });
               }}

@@ -31,6 +31,7 @@ const MESSAGES: Record<string, string> = {
   folder_not_found: "找不到這個資料夾，可能已被刪除。",
   recent_sign_in_required: "請重新登入後再刪除帳號。",
   forbidden: "沒有權限。",
+  round_not_found: "找不到這輪練習，可能已被刪除。",
   room_not_found: "找不到這個房間。",
   room_full: "房間已滿。",
   room_ended: "這場對戰已經結束。",
@@ -43,12 +44,28 @@ export function errorMessage(reason: unknown): string {
 }
 
 /**
- * Told about every write the Worker answers with the revisions it moved the
- * account from and to; answers whether the move was this device's alone.
+ * Told about every write the Worker answers with the counter it moved the
+ * account from and to: `revision` for the library, `progress` for practice
+ * (answers, rounds, goal, prefs). Answers whether the move was this device's alone.
  */
-let revisionListener: ((before: number, after: number) => boolean) | null = null;
-export function setRevisionListener(listener: (before: number, after: number) => boolean) {
-  revisionListener = listener;
+type CounterListener = (before: number, after: number) => boolean;
+const counterListeners: { revision: CounterListener | null; progress: CounterListener | null } = { revision: null, progress: null };
+export function setRevisionListener(listener: CounterListener) {
+  counterListeners.revision = listener;
+}
+export function setProgressListener(listener: CounterListener) {
+  counterListeners.progress = listener;
+}
+const COUNTER_HEADERS = { revision: "Lexiro-Revision", progress: "Lexiro-Progress" } as const;
+
+/** Reads the counter a write moved, if the response names it. */
+function noteCounter(response: Response, counter: keyof typeof COUNTER_HEADERS): boolean | null {
+  const header = COUNTER_HEADERS[counter];
+  if (!response.headers.has(header)) return null;
+  const before = Number(response.headers.get(`${header}-Before`));
+  const after = Number(response.headers.get(header));
+  if (!Number.isFinite(before) || !(after > 0)) return null;
+  return counterListeners[counter]?.(before, after) ?? false;
 }
 
 export const workerUrl = AGENT_WORKER_URL.replace(/\/$/, "");
@@ -64,9 +81,11 @@ export async function api<T>(
     json?: unknown;
     /** Whether this write was the only one since the revision the cache knows. */
     onRevision?: (own: boolean) => void;
+    /** The same for a practice write and the progress the cache knows. */
+    onProgress?: (own: boolean) => void;
   } = {},
 ): Promise<T> {
-  const { auth = true, json, onRevision, ...rest } = init;
+  const { auth = true, json, onRevision, onProgress, ...rest } = init;
   for (let attempt = 0; attempt < 2; attempt++) {
     const headers = new Headers(rest.headers);
     if (json !== undefined) headers.set("Content-Type", "application/json");
@@ -103,11 +122,10 @@ export async function api<T>(
         MESSAGES[code] ?? body?.error?.message ?? "伺服器暫時無法使用，請稍後再試。",
       );
     }
-    const before = Number(response.headers.get("Lexiro-Revision-Before"));
-    const after = Number(response.headers.get("Lexiro-Revision"));
-    if (response.headers.has("Lexiro-Revision") && Number.isFinite(before) && after > 0) {
-      onRevision?.(revisionListener?.(before, after) ?? false);
-    }
+    const own = noteCounter(response, "revision");
+    if (own !== null) onRevision?.(own);
+    const practised = noteCounter(response, "progress");
+    if (practised !== null) onProgress?.(practised);
     return body as T;
   }
   throw new ApiError(401, "unauthorized", MESSAGES.unauthorized);

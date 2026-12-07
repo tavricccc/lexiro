@@ -2,13 +2,13 @@ import { useState } from "react";
 import { RefreshControl, useColorScheme } from "react-native";
 
 import { errorMessage } from "@/data/api";
-import { flushAnswers } from "@/data/learning";
+import { flushPractice } from "@/data/learning";
 import { refreshAll } from "@/data/queries";
 import { haptics } from "@/lib/haptics";
 import { plain } from "@/lib/theme";
 import { toast } from "@/platform/toast";
 
-/** Native pull-to-refresh that flushes queued learning answers and refetches what changed. */
+/** Native pull-to-refresh that sends queued answers and rounds and refetches what changed. */
 export function SyncRefreshControl({ onRefreshed }: { onRefreshed?: () => void }) {
   const [refreshing, setRefreshing] = useState(false);
   const dark = useColorScheme() === "dark";
@@ -17,7 +17,7 @@ export function SyncRefreshControl({ onRefreshed }: { onRefreshed?: () => void }
     setRefreshing(true);
     haptics.tap();
     try {
-      await flushAnswers();
+      await flushPractice();
       await refreshAll();
       haptics.success();
       onRefreshed?.();
