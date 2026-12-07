@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { advance, choose, finished, lookBack, newRound, result, usedBankOptions } from "@/domain/round";
-import type { PracticeItem } from "@/domain/practice";
+import { advance, choose, finished, lookBack, newRound, result, toRecord, usedBankOptions } from "@/domain/round";
+import type { PracticeItem, Step } from "@/domain/practice";
 
 const step = (answer: number) => ({ prompt: "p", options: ["a", "b", "c", "d"], answer, senseId: "s", wordId: "w" });
 const items: PracticeItem[] = [
@@ -50,4 +50,18 @@ it("looking back walks answered steps and leaves the round alone", () => {
   expect(lookBack(round, 2)).toMatchObject({ index: 0, step: 0, revealed: true });
   expect(lookBack(round, 9)).toMatchObject({ index: 0, step: 0 });
   expect(round).toMatchObject({ index: 1, step: 0, revealed: false });
+});
+
+describe("history record", () => {
+  it("keeps the score, the marks and what was answered", () => {
+    const played = advance(choose(advance(choose({ ...newRound(items, ["s"]), marked: ["shore"] }, 0)), 2));
+    const record = toRecord(played, new Date("2026-12-07T10:00:00Z"));
+    expect([record.total, record.correct, record.marked, record.choices, record.endedAt]).toEqual([3, 1, ["shore"], [[0], [2]], "2026-12-07T10:00:00.000Z"]);
+  });
+
+  it("keeps only the example a word card's review shows", () => {
+    const word = { kind: "meaning" as const, word: "bank", sense: { id: "x", pos: "n.", meaning: "銀行", examples: ["one", "two"], description: undefined, supplementary: false }, steps: [{ prompt: "bank", options: ["銀行", "河"], answer: 0, senseId: "x", wordId: "w" }] as [Step] };
+    const record = toRecord(newRound([word], []), new Date());
+    expect(record.items[0].kind === "meaning" && record.items[0].sense.examples).toEqual(["one"]);
+  });
 });

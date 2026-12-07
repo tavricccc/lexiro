@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptyLearning, type SetContent, type Word } from "@lexiro/contract";
-import { availableTasks, buildRound, passageParts, type PracticeItem, type Step } from "@/domain/practice";
+import { availableTasks, buildRound, passageParts, roundCapacity, type PracticeItem, type Step } from "@/domain/practice";
 
 const first = (item: PracticeItem) => item.steps[0] as Step;
 
@@ -21,6 +21,10 @@ const five = content([
   word("w4", "run", [["v.", "跑"]]),
   word("w5", "swim", [["v.", "游泳"]]),
 ]);
+const vocabularyOn = (id: string, senseId: string, answer: string) => ({
+  id, setId: "s", kind: "vocabulary", difficulty: 1, prompt: `The _____ is here.`, options: [answer, "x", "y", "z"], answer: 0, senseId, createdAt: "", updatedAt: "",
+}) as SetContent["questions"][number];
+const withQuestions = content(five.words, [vocabularyOn("q1", "w1-0", "bank"), vocabularyOn("q2", "w3-0", "shore")]);
 const round = (overrides: Partial<Parameters<typeof buildRound>[0]> = {}) =>
   buildRound({ contents: [five], tasks: ["meaning"], amount: 50, focus: "all", learning: emptyLearning(), random, ...overrides });
 
@@ -86,6 +90,36 @@ describe("practice rounds", () => {
     } as SetContent["questions"][number]]);
     const [item] = round({ contents: [withPassage], tasks: ["wordBank"] });
     expect((item.steps as Step[]).map((step) => [step.blank, step.options.length, step.options[step.answer]])).toEqual([[1, 10, "bank"], [2, 10, "river"]]);
+  });
+
+  it("asks each sense once when both word tasks are chosen", () => {
+    const senses = round({ tasks: ["meaning", "reverse"] }).map((item) => first(item).senseId);
+    expect([senses.length, new Set(senses).size]).toEqual([6, 6]);
+  });
+
+  it("deals no more cards than there are senses and questions, however many are asked for", () => {
+    expect(round({ tasks: ["meaning", "reverse", "vocabulary"], contents: [withQuestions], amount: 50 })).toHaveLength(8);
+  });
+
+  it("deals every question when asked for all of them", () => {
+    const ids = round({ tasks: ["vocabulary"], contents: [withQuestions], amount: Infinity }).map((item) => "questionId" in item && item.questionId);
+    expect(ids.sort()).toEqual(["q1", "q2"]);
+  });
+
+  it("brings a new sense before a question about one already asked", () => {
+    // w1-0 is the least familiar, so its word card and its question both come first in their tasks.
+    const learning = emptyLearning();
+    for (const id of ["w1-1", "w2-0", "w3-0", "w4-0", "w5-0"]) learning.senses[id] = { wordId: "", level: 3, answered: 3, correct: 3, lastDay: "2026-01-01" };
+    const items = round({ tasks: ["meaning", "vocabulary"], contents: [withQuestions], amount: 6, focus: "weak", learning });
+    expect(new Set(items.map((item) => first(item).senseId)).size).toBe(6);
+  });
+
+  it("counts how many cards the chosen tasks can deal", () => {
+    expect([
+      roundCapacity({ contents: [withQuestions], tasks: ["meaning", "reverse"], focus: "all", learning: emptyLearning() }),
+      roundCapacity({ contents: [withQuestions], tasks: ["meaning", "vocabulary"], focus: "all", learning: emptyLearning() }),
+      roundCapacity({ contents: [withQuestions], tasks: ["vocabulary"], focus: "starred", learning: emptyLearning() }),
+    ]).toEqual([6, 8, 1]);
   });
 
   it("splits a passage into text and blank numbers", () => {

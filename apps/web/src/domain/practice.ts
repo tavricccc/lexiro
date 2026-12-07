@@ -176,36 +176,83 @@ export function availableTasks(contents: SetContent[]): PracticeTask[] {
   ];
 }
 
+const WORD_TASKS = new Set<PracticeTask>(["meaning", "reverse"]);
+const sensesOf = (question: Question) => ("items" in question ? question.items.map((item) => item.senseId) : [question.senseId]);
+
 /**
- * A round: `amount` cards drawn from the chosen tasks in turn, so a mix of
- * tasks interleaves instead of coming in blocks. A passage counts as one card.
+ * What a round may draw from: the senses for word tasks in the order they
+ * should come up, and per question task its questions in that order.
  */
-export function buildRound({ contents, tasks, amount, focus, learning, random = Math.random }: RoundOptions): PracticeItem[] {
+function sources({ contents, tasks, focus, learning, random }: Omit<RoundOptions, "amount"> & { random: () => number }) {
   const pool = poolOf(contents, focus, learning, random);
-  const all = contents.flatMap((content) => content.words.flatMap((word) => word.senses.map((sense) => ({ word, sense }))));
   const inPool = new Set(pool.map((entry) => entry.sense.id));
   const order = new Map(pool.map((entry, index) => [entry.sense.id, index]));
   const wordIds = wordOf(contents);
+  // Questions follow the pool's order through their first sense, so "weak" reaches them too.
+  const first = (question: Question) => Math.min(...sensesOf(question).map((id) => order.get(id) ?? Infinity));
+  const questions = tasks.filter((task) => !WORD_TASKS.has(task)).map((task) => shuffle(
+    contents.flatMap((content) => content.questions).filter((question) =>
+      question.kind === task && sensesOf(question).some((id) => inPool.has(id)) && sensesOf(question).every((id) => wordIds.has(id))),
+    random,
+  ).sort((a, b) => first(a) - first(b)));
+  return { pool, wordTasks: tasks.filter((task) => WORD_TASKS.has(task)), questions, wordIds };
+}
+
+/**
+ * How many cards a round of these tasks can hold without asking anything
+ * twice: every sense once, whichever word task asks it, and every question.
+ */
+export function roundCapacity(options: Omit<RoundOptions, "amount" | "random">): number {
+  const { pool, wordTasks, questions } = sources({ ...options, random: () => 0 });
+  return (wordTasks.length ? pool.length : 0) + questions.reduce((sum, lane) => sum + lane.length, 0);
+}
+
+/**
+ * A round of up to `amount` cards (Infinity for all of them), drawn from the
+ * chosen tasks in turn so a mix interleaves instead of coming in blocks. A
+ * passage counts as one card. Nothing is asked twice: each sense comes once
+ * whichever word task asks it, each question once, and a question whose
+ * senses were all asked already waits until no card brings a new one. Cards
+ * are built only as they are dealt.
+ */
+export function buildRound({ contents, tasks, amount, focus, learning, random = Math.random }: RoundOptions): PracticeItem[] {
+  const { pool, wordTasks, questions, wordIds } = sources({ contents, tasks, focus, learning, random });
+  const all = contents.flatMap((content) => content.words.flatMap((word) => word.senses.map((sense) => ({ word, sense }))));
   const gloss = meaningsOf(contents);
-  const lanes: PracticeItem[][] = tasks.map((task) => {
-    if (task === "meaning" || task === "reverse")
-      return pool.flatMap((entry) => {
+  // The pool is dealt out to the word tasks in turn; a task that cannot ask a sense hands it to another.
+  function* wordLane(lane: number): Generator<PracticeItem> {
+    for (let at = lane; at < pool.length; at += wordTasks.length) {
+      const entry = pool[at];
+      for (const task of [...wordTasks.slice(lane), ...wordTasks.slice(0, lane)] as ("meaning" | "reverse")[]) {
         const step = wordStep(task, entry, all, random);
-        return step ? [{ kind: task, word: entry.word.word, sense: entry.sense, steps: [step] } as PracticeItem] : [];
-      });
-    const questions = contents.flatMap((content) => content.questions)
-      .filter((question) => question.kind === task)
-      .filter((question) => ("items" in question ? question.items.map((item) => item.senseId) : [question.senseId]).some((id) => inPool.has(id)));
-    // Questions follow the pool's order through their first sense, so "weak" reaches them too.
-    const first = (question: Question) => Math.min(...("items" in question ? question.items.map((item) => item.senseId) : [question.senseId]).map((id) => order.get(id) ?? Infinity));
-    return shuffle(questions, random).sort((a, b) => first(a) - first(b)).flatMap((question) => {
+        if (step) { yield { kind: task, word: entry.word.word, sense: entry.sense, steps: [step] }; break; }
+      }
+    }
+  }
+  function* questionLane(lane: Question[]): Generator<PracticeItem> {
+    for (const question of lane) {
       const item = questionItem(question, wordIds, gloss, random);
-      return item ? [item] : [];
-    });
-  });
+      if (item) yield item;
+    }
+  }
+  const lanes = [...wordTasks.map((_, lane) => wordLane(lane)), ...questions.map(questionLane)];
   const round: PracticeItem[] = [];
-  for (let at = 0; round.length < amount && lanes.some((lane) => at < lane.length); at++)
-    for (const lane of lanes) if (at < lane.length && round.length < amount) round.push(lane[at]);
+  const waiting: PracticeItem[] = [];
+  const asked = new Set<string>();
+  let open = lanes.length;
+  const done = new Set<number>();
+  while (round.length < amount && open > 0) {
+    lanes.forEach((lane, index) => {
+      if (done.has(index) || round.length >= amount) return;
+      const next = lane.next();
+      if (next.done) { done.add(index); open -= 1; return; }
+      const senses = (next.value.steps as { senseId: string }[]).map((step) => step.senseId);
+      if (senses.every((id) => asked.has(id))) { waiting.push(next.value); return; }
+      round.push(next.value);
+      for (const id of senses) asked.add(id);
+    });
+  }
+  for (const item of waiting) if (round.length < amount) round.push(item);
   return round;
 }
 

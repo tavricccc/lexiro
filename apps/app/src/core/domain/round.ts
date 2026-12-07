@@ -1,4 +1,5 @@
 // Synced from the lexiro web repo by scripts/sync-core.mjs; edit there, not here.
+import type { PracticeTask, RoundRecord, RoundSummary } from "@/core/contract";
 import { isCustomStep, isRight, type Choice } from "./custom";
 import type { PracticeItem } from "./practice";
 
@@ -66,7 +67,7 @@ export interface RoundResult {
   missed: PracticeItem[];
 }
 
-export function result(round: Round): RoundResult {
+export function result(round: Pick<Round, "items" | "choices">): RoundResult {
   let total = 0, correct = 0;
   const missed: PracticeItem[] = [];
   round.items.forEach((item, index) => {
@@ -96,3 +97,31 @@ export function acceptTyped(round: Round): Round {
   const choices = round.choices.map((card, index) => (index === round.index ? Object.assign([...card], { [round.step]: step.accepted[0] }) : card));
   return { ...round, choices };
 }
+
+/** A finished round as the practice history keeps it. */
+export type PracticeRecord = RoundRecord<PracticeItem, Choice>;
+
+/**
+ * The history entry of a finished round. A word card keeps only the example
+ * its review shows, so the entry stays small.
+ */
+export function toRecord(round: Round, endedAt: Date): PracticeRecord {
+  const { total, correct } = result(round);
+  const items = round.items.map((item): PracticeItem =>
+    item.kind === "meaning" || item.kind === "reverse" ? { ...item, sense: { ...item.sense, examples: item.sense.examples.slice(0, 1) } } : item);
+  return {
+    id: round.id,
+    setIds: round.setIds,
+    tasks: [...new Set(round.items.map((item) => item.kind as PracticeTask))],
+    startedAt: round.startedAt,
+    endedAt: endedAt.toISOString(),
+    total,
+    correct,
+    marked: round.marked ?? [],
+    items,
+    choices: round.choices.map((card) => card.map((choice) => choice ?? null)),
+  };
+}
+
+/** The list entry of a record. */
+export const summaryOf = ({ items: _items, choices: _choices, ...summary }: PracticeRecord): RoundSummary => summary;
