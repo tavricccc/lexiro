@@ -2,6 +2,7 @@ import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { applyAnswers, emptyLearning, type AnswerBatch, type DailyGoal, type Learning, type LearningAnswer } from "@lexiro/contract";
 import { api, ApiError } from "./api";
 import { currentAccount } from "./auth";
+import { flushRounds } from "./history";
 import { keys, queryClient, useLearningRemote } from "./queries";
 
 /**
@@ -57,9 +58,12 @@ export async function flushAnswers(): Promise<void> {
     sending.add(batch.batchId);
     if (!batch.frozen) write(uid, read(uid).map((entry) => (entry.batchId === batch.batchId ? { ...entry, frozen: true } : entry)));
     try {
-      await api("/learning/answers", { method: "POST", json: { batchId: batch.batchId, answers: batch.answers } });
-      // Fold the batch into the cached tallies before dropping it from the queue.
-      queryClient.setQueryData<Learning>(keys.learning, (cached) => cached && applyAnswers(cached, batch.answers));
+      let own: boolean | null = null;
+      await api("/learning/answers", { method: "POST", json: { batchId: batch.batchId, answers: batch.answers }, onProgress: (value) => (own = value) });
+      // Only this device practised since the learning it holds: fold the batch
+      // in before dropping it from the queue. Otherwise the refetch the
+      // progress counter started brings it, and folding would count it twice.
+      if (own !== false) queryClient.setQueryData<Learning>(keys.learning, (cached) => cached && applyAnswers(cached, batch.answers));
       write(uid, read(uid).filter((entry) => entry.batchId !== batch.batchId));
     } catch (reason) {
       // A batch the Worker refuses outright would block the queue forever.
@@ -95,12 +99,18 @@ export function useLearning(): { learning: Learning; loading: boolean } {
   return { learning, loading: remote.isPending };
 }
 
-/** Sends the queue whenever the browser comes back online. */
+/** Answers first, then finished rounds: a round's answers count before it shows in the history. */
+async function flushPractice() {
+  await flushAnswers();
+  await flushRounds();
+}
+
+/** Sends the queues now and whenever the browser comes back online. */
 export function useAnswerFlush(enabled: boolean) {
   useEffect(() => {
     if (!enabled) return;
-    void flushAnswers();
-    const onOnline = () => void flushAnswers();
+    void flushPractice();
+    const onOnline = () => void flushPractice();
     window.addEventListener("online", onOnline);
     return () => window.removeEventListener("online", onOnline);
   }, [enabled]);

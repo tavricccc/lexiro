@@ -1,8 +1,8 @@
 import { useEffect, useMemo } from "react";
-import { QueryClient, dehydrate, hydrate, useQuery, type QueryKey } from "@tanstack/react-query";
-import { get, set as store, del } from "idb-keyval";
+import { QueryClient, dehydrate, hydrate, useQuery, type DehydratedState, type QueryKey } from "@tanstack/react-query";
+import { del, delMany, get, getMany, keys as storedKeys, setMany } from "idb-keyval";
 import { compareWords, type Learning, type LibraryIndex, type Prefs, type SetContent, type SetSummary, type Word } from "@lexiro/contract";
-import { api, ApiError, setRevisionListener } from "./api";
+import { api, ApiError, setProgressListener, setRevisionListener } from "./api";
 import { currentAccount } from "./auth";
 
 export const queryClient = new QueryClient({
@@ -29,6 +29,8 @@ export const keys = {
   shared: (code: string) => ["shared", code] as const,
   share: (setId: string) => ["share", setId] as const,
   connections: ["connections"] as const,
+  rounds: ["rounds"] as const,
+  round: (id: string) => ["round", id] as const,
 };
 
 /**
@@ -72,8 +74,12 @@ const libraryQuery = { queryKey: keys.library, queryFn: () => fetchLibrary() };
 
 export const useLibrary = () => useQuery(libraryQuery);
 export const useSet = (id: string) => useQuery({ ...setQuery(id), enabled: Boolean(id) });
-export const useLearningRemote = () => useQuery({ queryKey: keys.learning, queryFn: () => api<Learning>("/learning") });
-export const usePrefs = () => useQuery({ queryKey: keys.prefs, queryFn: () => api<Prefs>("/prefs") });
+/**
+ * Learning and prefs change only through the progress counter, which the
+ * revision watch follows, so they are never refetched just for being old.
+ */
+export const useLearningRemote = () => useQuery({ queryKey: keys.learning, queryFn: () => api<Learning>("/learning"), staleTime: Infinity });
+export const usePrefs = () => useQuery({ queryKey: keys.prefs, queryFn: () => api<Prefs>("/prefs"), staleTime: Infinity });
 
 /** Fetches every set's content into the cache, for practice across sets. */
 export async function loadSets(ids: string[]): Promise<SetContent[]> {
@@ -152,6 +158,33 @@ async function fetchLibrary(): Promise<LibraryIndex> {
   return fresh;
 }
 
+// ---- progress: practice moves a counter of its own ----
+
+/** Reads that show practice, goal or prefs; they follow the progress counter. */
+const PROGRESS_KEYS: QueryKey[] = [keys.learning, keys.rounds, keys.prefs];
+
+/**
+ * Called by `api` for every practice write (answers, rounds, goal, prefs).
+ * Learning carries the progress it was read at: when the write moved straight
+ * on from it, the write was this device's alone and the caller patches the
+ * cache; otherwise someone else practised too and the reads are refetched.
+ */
+function noteProgress(before: number, after: number): boolean {
+  const cached = queryClient.getQueryData<Learning>(keys.learning);
+  if (cached && cached.revision === before) {
+    queryClient.setQueryData<Learning>(keys.learning, { ...cached, revision: after });
+    return true;
+  }
+  void refreshProgress();
+  return false;
+}
+setProgressListener(noteProgress);
+
+/** Another device practised, set a goal or changed prefs: what shows it is read again. */
+export async function refreshProgress() {
+  await Promise.all(PROGRESS_KEYS.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
+}
+
 const sameSummary = (a: SetSummary, b: SetSummary) =>
   a.name === b.name && a.folderId === b.folderId && a.order === b.order && a.hue === b.hue && a.icon === b.icon
   && a.wordCount === b.wordCount && a.questionCount === b.questionCount;
@@ -159,8 +192,8 @@ const sameSummary = (a: SetSummary, b: SetSummary) =>
 /**
  * A set whose `updatedAt` moved is refetched if on screen and marked stale if
  * not, unless this device made that change and nobody else wrote since, when
- * it only takes its new summary. Starred words, learning and prefs refetch
- * only when something they show may have changed.
+ * it only takes its new summary. Starred words refetch only when something
+ * they show may have changed.
  */
 async function reconcile(fresh: LibraryIndex, known: number | undefined, touched: Set<string>) {
   const quiet = known === fresh.revision;
@@ -185,9 +218,7 @@ async function reconcile(fresh: LibraryIndex, known: number | undefined, touched
     anyChanged = true;
     work.push(queryClient.invalidateQueries({ queryKey: keys.set(id), exact: true, refetchType: "active" }));
   }
-  const foreign = !quiet && known !== undefined;
-  if (foreign || anyChanged) work.push(queryClient.invalidateQueries({ queryKey: keys.starred }));
-  if (foreign) work.push(queryClient.invalidateQueries({ queryKey: keys.learning }), queryClient.invalidateQueries({ queryKey: keys.prefs }));
+  if ((!quiet && known !== undefined) || anyChanged) work.push(queryClient.invalidateQueries({ queryKey: keys.starred }));
   await Promise.all(work);
 }
 
@@ -202,10 +233,11 @@ export async function invalidate() {
 }
 
 /**
- * Another device or an Agent may change the library. While the page is
- * visible and online, one small request every 30 seconds tells whether the
- * account's revision moved past the cached one; only then is the index read,
- * and only the sets it shows changed are refetched.
+ * Another device or an Agent may change the library, and another device may
+ * practise. While the page is visible and online, one small request every 30
+ * seconds reads both counters: when the library revision moved past the
+ * cached one the index is read and only the sets it shows changed are
+ * refetched; when progress moved, learning, rounds and prefs are.
  */
 export function useRevisionWatch(enabled: boolean) {
   useEffect(() => {
@@ -215,8 +247,12 @@ export function useRevisionWatch(enabled: boolean) {
       if (stopped || document.visibilityState !== "visible" || !navigator.onLine) return;
       const cached = queryClient.getQueryData<LibraryIndex>(keys.library);
       try {
-        const { revision } = await api<{ revision: number }>("/revision");
-        if (!cached || revision !== cached.revision) await syncLibrary();
+        const { revision, progress } = await api<{ revision: number; progress: number }>("/revision");
+        const learning = queryClient.getQueryData<Learning>(keys.learning);
+        await Promise.all([
+          !cached || revision !== cached.revision ? syncLibrary() : null,
+          learning && learning.revision !== progress ? refreshProgress() : null,
+        ]);
       } catch { /* the next check tries again */ }
     };
     void check();
@@ -235,8 +271,15 @@ export function useRevisionWatch(enabled: boolean) {
 
 // ---- persistence: the cache survives a reload, so the app opens offline ----
 
-const PERSISTED = new Set(["library", "set", "starred", "learning", "prefs"]);
-const cacheKey = (uid: string) => `lexiro:cache:${uid}`;
+/**
+ * Each query is stored under its own key and written only when its data
+ * changed, so starring one word rewrites that set alone, not every set.
+ */
+const PERSISTED = new Set(["library", "set", "starred", "learning", "prefs", "rounds", "round"]);
+const entryPrefix = (uid: string) => `lexiro:q:${uid}:`;
+/** Where the whole cache used to be kept as one entry; read once, then removed. */
+const legacyKey = (uid: string) => `lexiro:cache:${uid}`;
+type DehydratedQuery = DehydratedState["queries"][number];
 let unsubscribe: (() => void) | null = null;
 
 /**
@@ -251,34 +294,43 @@ async function resetCache() {
   for (const query of queryClient.getQueryCache().getAll()) query.reset();
 }
 
-/** Restores the account's cached reads, then keeps saving them as they change. */
+/** Restores the account's cached reads, then keeps saving each as it changes. */
 export async function startPersistence(uid: string) {
   unsubscribe?.();
   await resetCache();
+  const prefix = entryPrefix(uid);
+  /** Per stored query, the data it was stored with. */
+  const saved = new Map<string, number>();
   try {
-    const saved = await get(cacheKey(uid));
-    if (saved) hydrate(queryClient, saved);
+    const names = (await storedKeys()).filter((name): name is string => typeof name === "string" && name.startsWith(prefix));
+    let queries = (await getMany<DehydratedQuery | undefined>(names)).filter((entry): entry is DehydratedQuery => Boolean(entry));
+    if (!queries.length) queries = (await get<DehydratedState>(legacyKey(uid)))?.queries ?? [];
+    hydrate(queryClient, { mutations: [], queries });
+    for (const query of queries) saved.set(query.queryHash, query.state.dataUpdatedAt);
   } catch { /* a cache that cannot be read is rebuilt from the network */ }
-  // What is on screen without a cached answer loads now, as do learning and
-  // prefs (today's numbers move with the date); the library and its sets are
-  // checked against the revision by the revision watch.
-  void queryClient.refetchQueries({
-    type: "active",
-    predicate: (query) =>
-      query.state.data === undefined ||
-      (["learning", "prefs"].includes(String(query.queryKey[0])) && query.isStale()),
-  });
+  void del(legacyKey(uid)).catch(() => {});
+  // What is on screen without a cached answer loads now; the library, its
+  // sets and everything practice shows are checked against the counters by
+  // the revision watch.
+  void queryClient.refetchQueries({ type: "active", predicate: (query) => query.state.data === undefined });
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const persist = () => {
+    if (currentAccount()?.uid !== uid) return;
+    const { queries } = dehydrate(queryClient, {
+      shouldDehydrateQuery: (query) => query.state.status === "success" && PERSISTED.has(String((query.queryKey as QueryKey)[0])),
+    });
+    const live = new Set(queries.map((query) => query.queryHash));
+    const changed = queries.filter((query) => saved.get(query.queryHash) !== query.state.dataUpdatedAt);
+    const gone = [...saved.keys()].filter((hash) => !live.has(hash));
+    for (const query of changed) saved.set(query.queryHash, query.state.dataUpdatedAt);
+    for (const hash of gone) saved.delete(hash);
+    if (changed.length) void setMany(changed.map((query) => [prefix + query.queryHash, query])).catch(() => {});
+    if (gone.length) void delMany(gone.map((hash) => prefix + hash)).catch(() => {});
+  };
   unsubscribe = queryClient.getQueryCache().subscribe((event) => {
     if (event.type !== "updated" && event.type !== "removed") return;
     clearTimeout(timer);
-    timer = setTimeout(() => {
-      if (currentAccount()?.uid !== uid) return;
-      const snapshot = dehydrate(queryClient, {
-        shouldDehydrateQuery: (query) => query.state.status === "success" && PERSISTED.has(String((query.queryKey as QueryKey)[0])),
-      });
-      void store(cacheKey(uid), snapshot).catch(() => {});
-    }, 1500);
+    timer = setTimeout(persist, 1500);
   });
 }
 
@@ -286,5 +338,8 @@ export async function stopPersistence(uid?: string) {
   unsubscribe?.();
   unsubscribe = null;
   await resetCache();
-  if (uid) await del(cacheKey(uid)).catch(() => {});
+  if (!uid) return;
+  const prefix = entryPrefix(uid);
+  const names = (await storedKeys().catch(() => [])).filter((name): name is string => typeof name === "string" && name.startsWith(prefix));
+  await Promise.all([delMany(names), del(legacyKey(uid))]).catch(() => {});
 }

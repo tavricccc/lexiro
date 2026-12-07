@@ -15,6 +15,7 @@ vi.mock("@/data/api", () => ({
   api: vi.fn(async (path: string) => (path === "/library" ? { folders: [], sets: [summary("a", "甲"), summary("b", "乙")], revision: 1 } : path === "/starred" ? starred() : sets[path.split("/").pop()!])),
   errorMessage: String,
   setRevisionListener: () => {},
+  setProgressListener: () => {},
 }));
 vi.mock("@/ui/offline-banner", () => ({ useOnline: () => true }));
 

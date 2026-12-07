@@ -3,7 +3,7 @@
  * On when `NEXT_PUBLIC_MOCK=true` in a dev build; never in production.
  */
 import type { LibraryIndex, Prefs, Question, SetContent, SetSummary, Word } from "@lexiro/contract";
-import type { Learning } from "@lexiro/contract";
+import type { Learning, RoundRecord } from "@lexiro/contract";
 
 export const mockEnabled = import.meta.env.DEV && import.meta.env.NEXT_PUBLIC_MOCK === "true";
 
@@ -106,6 +106,9 @@ learning.tasks = { meaning: { answered: 120, correct: 101 }, reverse: { answered
 
 let prefs: Prefs = { practiceSize: 20, showMeanings: true, theme: "light" };
 
+/** Rounds kept this session, newest first. */
+const rounds: RoundRecord[] = [];
+
 const MOCK_CODE = "ABCD2345";
 let shared = false;
 
@@ -118,7 +121,14 @@ export async function mockApi(path: string, init: { method?: string; json?: unkn
     if (path === "/library") return library;
     if (path === "/learning") return learning;
     if (path === "/prefs") return prefs;
-    if (path === "/revision") return { revision: library.revision };
+    if (path === "/revision") return { revision: library.revision, progress: 0 };
+    if (path.startsWith("/rounds?")) return { rounds: rounds.map(({ items: _items, choices: _choices, ...summary }) => summary), next: null };
+    const round = path.match(/^\/rounds\/([^/]+)$/);
+    if (round) {
+      const found = rounds.find((entry) => entry.id === decodeURIComponent(round[1]!));
+      if (!found) throw new Error("找不到這輪練習，可能已被刪除。");
+      return found;
+    }
     if (path === "/starred") return { words: Object.values(contents).flatMap((content) => content.words.filter((word) => word.starred)) };
     if (path === "/admin/status") return { admin: false };
     if (set && contents[decodeURIComponent(set[1]!)]) return contents[decodeURIComponent(set[1]!)];
@@ -131,6 +141,16 @@ export async function mockApi(path: string, init: { method?: string; json?: unkn
     return { id: MOCK_CODE };
   }
   if (path.startsWith("/shared/")) return contents.toeic!.set;
+  if (path === "/rounds" && method === "POST") {
+    const record = init.json as RoundRecord;
+    if (!rounds.some((entry) => entry.id === record.id)) rounds.unshift(record);
+    return { saved: true };
+  }
+  if (path.startsWith("/rounds/") && method === "DELETE") {
+    const at = rounds.findIndex((entry) => entry.id === decodeURIComponent(path.slice(8)));
+    if (at >= 0) rounds.splice(at, 1);
+    return { deleted: true };
+  }
   if (path === "/prefs" && method === "PUT") return (prefs = { ...prefs, ...(init.json as Partial<Prefs>) });
   if (path.endsWith("/questions") && method === "POST") return { saved: [], failed: [], warnings: [] };
   if (path.endsWith("/words") && method === "POST") return { words: [], removedQuestionIds: [] };

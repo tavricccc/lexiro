@@ -35,6 +35,7 @@ vi.mock("@/data/api", () => ({
   api: vi.fn(async () => data),
   errorMessage: String,
   setRevisionListener: () => {},
+  setProgressListener: () => {},
 }));
 
 afterEach(cleanup);

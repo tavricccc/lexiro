@@ -1,42 +1,22 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { useQueries } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigate } from "react-router";
 import { useIsPresent } from "motion/react";
 import { ArrowRight, ArrowCounterClockwise, CaretLeft, Check, X } from "@phosphor-icons/react";
-import { calendarDay, descriptionPoints, normalizeWord, type PracticeTask } from "@lexiro/contract";
-import { AnimatedNumber, AppLink, Button, HeaderButton, ProgressBar, Segmented, StepSlide, cn } from "design-kit";
-import { errorMessage } from "@/data/api";
+import { calendarDay, normalizeWord, type PracticeTask } from "@lexiro/contract";
+import { AppLink, Button, HeaderButton, ProgressBar, StepSlide, cn } from "design-kit";
+import { keepRound } from "@/data/history";
 import { recordAnswer } from "@/data/learning";
-import { starWords } from "@/data/library";
-import { setQuery } from "@/data/queries";
-import { isMarked, optionWord, promptWord, wordIndex, type SetWord } from "@/domain/marks";
+import { optionWord } from "@/domain/marks";
 import { clearRound, loadRound, saveRound } from "@/data/round-store";
-import { TASK_LABELS } from "@/domain/labels";
 import { isCustomStep, isRight, rightAnswerText, type Choice, type CustomStep } from "@/domain/custom";
 import { passageParts, type PracticeItem, type Step } from "@/domain/practice";
-import { acceptTyped, advance, choose, currentStep, finished, lookBack, newRound, result, usedBankOptions, type Round } from "@/domain/round";
+import { acceptTyped, advance, choose, currentStep, finished, lookBack, newRound, result, toRecord, usedBankOptions, type Round } from "@/domain/round";
 import { CustomAnswer } from "./custom-answer";
+import { Explanation, MarkStar, MarksContext, RoundReview, ScoreCard, duration, isLatin, kindLabel, latinProps, useSetWords } from "./review";
 import { useDocumentTitle } from "@/ui/title";
 import { useScreen } from "@/ui/screen";
 import { ScrollMore } from "@/ui/scroll-more";
 import { SpeakButton } from "@/ui/speak";
-import { StarMark } from "@/ui/star-button";
-
-/** Starring during a round: set words star for good, other words only for this round's review. */
-interface Marks { words: Map<string, SetWord>; marked: string[]; mark: (word: string, on: boolean) => void }
-const MarksContext = createContext<Marks>({ words: new Map(), marked: [], mark: () => {} });
-
-const isLatin = (text: string | undefined) => !!text && /[A-Za-z]/.test(text);
-const latinProps = (text: string | undefined) => (isLatin(text) ? { className: "font-latin", lang: "en" } : {});
-const kindLabel = (item: PracticeItem) => (item.kind === "custom" ? item.label : TASK_LABELS[item.kind as PracticeTask]);
-
-function useSetWords(setIds: string[]) {
-  const contents = useQueries({ queries: setIds.map((id) => setQuery(id, true)) });
-  const stamp = contents.map((query) => query.dataUpdatedAt).join();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  return useMemo(() => wordIndex(contents.flatMap((query) => (query.data ? [query.data] : []))), [stamp]);
-}
 
 const WIDE = "(min-width: 768px)";
 /** Room for the question beside its options (Tailwind's md). */
@@ -48,34 +28,6 @@ function useWide() {
       return () => query?.removeEventListener("change", changed);
     },
     () => window.matchMedia?.(WIDE)?.matches ?? false,
-  );
-}
-
-function useStarred(word: string) {
-  const { words, marked } = useContext(MarksContext);
-  const entry = words.get(normalizeWord(word));
-  return entry ? entry.starred : isMarked(marked, word);
-}
-
-function MarkStar({ word, className }: { word: string; className?: string }) {
-  const { words, mark } = useContext(MarksContext);
-  const entry = words.get(normalizeWord(word));
-  const starred = useStarred(word);
-  return (
-    <Button
-      aria-label={starred ? `取消標星 ${word}` : `標星 ${word}`}
-      aria-pressed={starred}
-      className={cn("shrink-0", starred ? "text-highlight hover:text-highlight" : "text-ink-faint", className)}
-      onClick={(event) => {
-        event.stopPropagation();
-        mark(word, !starred);
-        if (entry) starWords(entry.setId, [entry.wordId], !starred).catch((reason) => { mark(word, starred); toast.error(errorMessage(reason)); });
-      }}
-      size="icon-sm"
-      variant="ghost"
-    >
-      <StarMark starred={starred} />
-    </Button>
   );
 }
 
@@ -394,49 +346,6 @@ function CustomPrompt({ item, step }: { item: Extract<PracticeItem, { kind: "cus
   );
 }
 
-/** Every option's reason for being wrong that the question carries, the picked one first. */
-function reasonsFor(step: Step | CustomStep, chosen: Choice | null | undefined): { option: string; reason: string; picked: boolean }[] {
-  if (isCustomStep(step) && step.mode !== "single" && step.mode !== "multiple") return [];
-  const picked = new Set(typeof chosen === "number" ? [chosen] : Array.isArray(chosen) && isCustomStep(step) && step.mode === "multiple" ? chosen : []);
-  return step.options
-    .map((option, index) => ({ option, reason: step.whyWrong?.[option], picked: picked.has(index) }))
-    .filter((entry): entry is { option: string; reason: string; picked: boolean } => !!entry.reason)
-    .sort((a, b) => Number(b.picked) - Number(a.picked));
-}
-
-/** The explanation a step carries: the sense's notes and example for word tasks, the question's own otherwise. */
-function hasExplanation(item: PracticeItem, step: Step | CustomStep, chosen: Choice | null | undefined) {
-  if (item.kind === "meaning" || item.kind === "reverse") return !!item.sense.examples[0] || descriptionPoints(item.sense.description).length > 0;
-  return !!step.explanation || reasonsFor(step, chosen).length > 0;
-}
-
-function Explanation({ item, step, chosen, brief = false }: { item: PracticeItem; step: Step | CustomStep; chosen: Choice | null | undefined; brief?: boolean }) {
-  const reasons = reasonsFor(step, chosen);
-  const word = item.kind === "meaning" || item.kind === "reverse";
-  const notes = word ? descriptionPoints(item.sense.description) : [];
-  const example = word ? item.sense.examples[0] : undefined;
-  return (
-    <>
-      {word && !brief ? (
-        <p className="text-[0.9375rem]"><span className="font-latin font-semibold" lang="en">{item.word}</span> <span className="font-latin text-ink-muted">{item.sense.pos}</span> {item.sense.meaning}</p>
-      ) : null}
-      {example ? <p className="rounded-[1rem] bg-surface-raised px-3.5 py-2.5 font-latin text-[0.9375rem] leading-relaxed" lang="en">{example}</p> : null}
-      {notes.length ? <ul className="grid list-disc gap-1 pl-5 text-[0.9375rem] leading-relaxed text-ink-muted marker:text-ink-faint">{notes.map((note, index) => <li key={index}>{note}</li>)}</ul> : null}
-      {step.explanation && !word ? <p className="whitespace-pre-line text-[0.9375rem] leading-relaxed text-ink-muted">{step.explanation}</p> : null}
-      {reasons.length ? (
-        <ul className="grid gap-1.5 text-[0.9375rem] leading-relaxed">
-          {reasons.map(({ option, reason, picked }) => (
-            <li key={option}>
-              <span className={cn("font-semibold", picked ? "text-danger-ink" : "text-ink")} {...(isLatin(option) ? { lang: "en" } : {})}><span className={cn(isLatin(option) && "font-latin")}>{option}</span></span>
-              <span className="text-ink-muted">：{reason}</span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-    </>
-  );
-}
-
 function Feedback({ item, step, chosen, accept }: { item: PracticeItem; step: Step | CustomStep; chosen: Choice | null | undefined; accept?: () => void }) {
   const right = isRight(step, chosen);
   const typedWrong = !right && typeof chosen === "string" && isCustomStep(step) && step.mode === "input";
@@ -456,131 +365,32 @@ function Feedback({ item, step, chosen, accept }: { item: PracticeItem; step: St
   );
 }
 
-/** What the learner answered on a step, as text. */
-function answeredText(step: Step | CustomStep, choice: Choice | null | undefined): string {
-  if (choice === null || choice === undefined) return "沒作答";
-  if (typeof choice === "string") return choice;
-  const options = !isCustomStep(step) || step.mode === "single" || step.mode === "multiple" ? step.options : [];
-  return (Array.isArray(choice) ? choice : [choice]).map((index) => options[index]).join("、");
-}
-
-/** What a wrongly picked option really stands for, when the round knows it. */
-function pickedGloss(step: Step | CustomStep, choice: Choice | null | undefined): string | undefined {
-  return typeof choice === "number" && !isCustomStep(step) ? step.glosses?.[choice] : undefined;
-}
-
-const duration = (from: string, to: number) => {
-  const seconds = Math.max(0, Math.round((to - Date.parse(from)) / 1000));
-  return seconds >= 3600 ? `${Math.floor(seconds / 3600)}:${String(Math.floor(seconds / 60) % 60).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}` : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-};
-
-type ReviewFilter = "missed" | "starred" | "all";
-
 function Results({ round, onAgain }: { round: Round; onAgain: (items: PracticeItem[]) => void }) {
   const outcome = useMemo(() => result(round), [round]);
-  const { words, marked } = useContext(MarksContext);
+  const { marked } = useContext(MarksContext);
   const page = useRef<HTMLDivElement>(null);
   const [endedAt] = useState(() => Date.now());
-  useEffect(() => clearRound(), []);
-  const score = outcome.total ? Math.round((outcome.correct / outcome.total) * 100) : 0;
-  const wrong = outcome.total - outcome.correct;
-  const [filter, setFilter] = useState<ReviewFilter>(wrong ? "missed" : "all");
-  const [switched, setSwitched] = useState(false);
-  const steps = round.items.flatMap((item, index) => (item.steps as (Step | CustomStep)[]).map((step, at) => ({ item, step, key: `${index}-${at}`, at, choice: round.choices[index]?.[at] })));
-  const shown = filter === "missed" ? steps.filter((entry) => !isRight(entry.step, entry.choice)) : steps;
+  useEffect(() => {
+    // The round goes into the history with the stars it ended with.
+    keepRound(toRecord(round, new Date(endedAt)));
+    clearRound();
+  }, [round, endedAt]);
   return (
     <div className="relative min-h-0 flex-1">
       <div className="h-full overflow-y-auto overscroll-contain" ref={page}>
         <div className="mx-auto grid w-full max-w-xl content-start gap-3 px-3 pb-[calc(var(--safe-bottom)+2.5rem)] pt-[calc(var(--safe-top)+1rem)] md:pt-[calc(var(--safe-top)+2.5rem)]">
-          <section className="grid gap-4 rounded-[2rem] bg-ink p-5 text-canvas">
-            <div>
-              <p className="text-sm text-canvas/65">這一輪完成了</p>
-              <p className="mt-1 font-latin text-[4.25rem] font-bold leading-none tracking-[-0.04em]"><AnimatedNumber value={score} /><span className="text-3xl text-canvas/55">%</span></p>
-            </div>
-            <dl className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-canvas/70">
-              {[["答對", String(outcome.correct)], ["答錯", String(wrong)], ["標星", String(marked.length)], ["用時", duration(round.startedAt, endedAt)]].map(([label, value]) => (
-                <div className="flex items-baseline gap-1" key={label}><dt className="order-2">{label}</dt><dd className="font-latin text-base font-semibold text-canvas">{value}</dd></div>
-              ))}
-            </dl>
+          <ScoreCard correct={outcome.correct} label="這一輪完成了" marked={marked.length} time={duration(round.startedAt, endedAt)} total={outcome.total}>
             <div className="grid grid-cols-[1.4fr_1fr] gap-2">
               {outcome.missed.length ? (
                 <Button className="bg-canvas text-ink hover:bg-canvas/90" onClick={() => onAgain(outcome.missed)} size="lg"><ArrowCounterClockwise weight="bold" />再練錯的 {outcome.missed.length} 題</Button>
               ) : null}
               <Button asChild className={cn(outcome.missed.length ? "bg-canvas/12 text-canvas hover:bg-canvas/20" : "col-span-2 bg-canvas text-ink hover:bg-canvas/90")} size="lg"><AppLink href="/app">完成<ArrowRight weight="bold" /></AppLink></Button>
             </div>
-          </section>
-          <Segmented<ReviewFilter>
-            className="justify-self-start"
-            label="復盤範圍"
-            onChange={(next) => { setFilter(next); setSwitched(true); }}
-            options={[
-              ...(wrong ? [{ value: "missed" as const, label: `答錯 ${wrong}` }] : []),
-              ...(marked.length ? [{ value: "starred" as const, label: `標星 ${marked.length}` }] : []),
-              { value: "all", label: `全部 ${steps.length}` },
-            ]}
-            value={filter}
-          />
-          {filter === "starred" ? (
-            <ul className="content-in grid rounded-[1.5rem] bg-surface px-2 py-1">
-              {marked.map((word) => {
-                const entry = words.get(normalizeWord(word));
-                return (
-                  <li className="flex items-center gap-2 border-t border-line py-1.5 pl-2 first:border-t-0" key={word}>
-                    <span className="font-latin font-semibold" lang="en">{entry?.word ?? word}</span>
-                    <span className="min-w-0 flex-1 truncate text-right text-[0.9375rem] text-ink-muted">{entry ? entry.meaning : "不在單字集，離開後不保留"}</span>
-                    <MarkStar word={word} />
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <ol className={cn("grid gap-2", switched && "content-in")} key={filter}>
-              {shown.map(({ item, step, key, at, choice }) => <ReviewItem at={at} choice={choice} item={item} key={key} step={step} />)}
-            </ol>
-          )}
+          </ScoreCard>
+          <RoundReview choices={round.choices} items={round.items} marked={marked} />
         </div>
       </div>
       <ScrollMore className="absolute bottom-[calc(var(--safe-bottom)+1rem)] left-1/2 -translate-x-1/2" target={page} />
     </div>
-  );
-}
-
-function ReviewItem({ item, step, at, choice }: { item: PracticeItem; step: Step | CustomStep; at: number; choice: Choice | null | undefined }) {
-  const right = isRight(step, choice);
-  const answer = rightAnswerText(step);
-  const word = promptWord(item, step);
-  const wordTask = item.kind === "meaning" || item.kind === "reverse";
-  const title = wordTask ? item.word : step.prompt || `${kindLabel(item)} 第 ${at + 1} 格`;
-  const answered = answeredText(step, choice);
-  const picked = pickedGloss(step, choice);
-  const explained = hasExplanation(item, step, choice);
-  const [open, setOpen] = useState(!right);
-  return (
-    <li className="grid gap-1.5 rounded-[1.5rem] bg-surface px-4 py-3.5">
-      <div className="flex items-start gap-2.5">
-        <span aria-label={right ? "答對" : "答錯"} className={cn("mt-1 grid size-5 shrink-0 place-items-center text-base", right ? "text-positive-ink" : "text-danger-ink")} role="img">{right ? <Check weight="bold" /> : <X weight="bold" />}</span>
-        <button aria-expanded={explained ? open : undefined} className="min-w-0 flex-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-default" disabled={!explained} onClick={() => setOpen((value) => !value)} type="button">
-          <span className={cn("leading-relaxed", wordTask ? "font-latin text-lg font-semibold tracking-[-0.01em]" : "text-[0.9375rem]", !wordTask && isLatin(title) && "font-latin")} lang={isLatin(title) ? "en" : undefined}>{title.replace("_____", "＿＿")}</span>
-          {wordTask ? <span className="ml-1.5 font-latin text-sm text-ink-muted">{item.sense.pos}</span> : null}
-        </button>
-        {word ? <MarkStar className="-my-1.5 -mr-2" word={word} /> : null}
-      </div>
-      <div className="grid gap-1 pl-7.5">
-        <p className="text-[0.9375rem]">
-          {wordTask ? <span className="font-medium">{item.sense.meaning}</span> : <span className={cn("font-semibold text-positive-ink", isLatin(answer) && "font-latin")}>{answer}</span>}
-        </p>
-        {right ? null : (
-          <p className="text-[0.8125rem] text-danger-ink">
-            你的答案：<span className={cn(isLatin(answered) && "font-latin")}>{answered}</span>
-            {picked ? <span className="text-ink-muted"> — 那是 <span className={cn(isLatin(picked) && "font-latin")}>{picked}</span></span> : null}
-          </p>
-        )}
-        {explained ? (
-          <div className="fold" data-open={open || undefined} inert={!open}>
-            <div><div className="mt-1.5 grid gap-2 border-t border-line pt-2.5"><Explanation brief chosen={choice} item={item} step={step} /></div></div>
-          </div>
-        ) : null}
-      </div>
-    </li>
   );
 }

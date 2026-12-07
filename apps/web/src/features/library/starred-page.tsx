@@ -21,7 +21,7 @@ export default function StarredPage() {
   const shown = filter === ALL ? groups : groups.filter((group) => group.set.id === filter);
   const total = shown.reduce((sum, group) => sum + group.words.length, 0);
   const all = groups.reduce((sum, group) => sum + group.words.length, 0);
-  const practice = `/app/practice?${shown.map((group) => `set=${group.set.id}`).join("&")}&focus=starred`;
+  const practice = `/app/practice?${shown.map((group) => `set=${group.set.id}`).join("&")}&focus=starred&amount=all`;
   return (
     <Page
       back={{ href: "/app/library", label: "回到我的單字" }}

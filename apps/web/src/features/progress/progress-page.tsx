@@ -1,12 +1,30 @@
 import { useMemo, useState } from "react";
 import { calendarDay, PRACTICE_TASKS, shiftDay, streak, type Tally } from "@lexiro/contract";
-import { AnimatedNumber, EmptyState, AppLink, Button, Panel, SectionTitle, Tile, cn } from "design-kit";
+import { AnimatedNumber, EmptyState, AppLink, Button, ListGroup, Panel, SectionTitle, Tile, cn } from "design-kit";
+import { ArrowRight } from "@phosphor-icons/react";
+import { useRounds } from "@/data/history";
 import { useLearning } from "@/data/learning";
 import { FAMILIARITY_LABELS, TASK_LABELS } from "@/domain/labels";
 import { Page } from "@/ui/page";
+import { RoundRow, useSetNames } from "./round-row";
 
 const WEEKS = 15;
 const percent = (tally?: Tally) => (tally?.answered ? Math.round((tally.correct / tally.answered) * 100) : null);
+
+/** The last few rounds, the way into the whole history. */
+function RecentRounds() {
+  const { rounds } = useRounds();
+  const names = useSetNames();
+  if (!rounds.length) return null;
+  return (
+    <ListGroup
+      action={<Button asChild size="sm" variant="ghost"><AppLink href="/app/progress/history">全部<ArrowRight weight="bold" /></AppLink></Button>}
+      title="練習紀錄"
+    >
+      {rounds.slice(0, 3).map((round) => <RoundRow key={round.id} names={names} round={round} />)}
+    </ListGroup>
+  );
+}
 
 export default function ProgressPage() {
   const { learning } = useLearning();
@@ -51,6 +69,7 @@ export default function ProgressPage() {
           </Tile>
         ))}
       </div>
+      <RecentRounds />
       <Panel className="grid gap-3">
         <SectionTitle
           action={

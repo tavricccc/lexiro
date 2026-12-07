@@ -8,14 +8,14 @@ import { useLearning } from "@/data/learning";
 import { setQuery, useLibrary, usePrefs } from "@/data/queries";
 import { clearRound, saveRound, useSavedRound } from "@/data/round-store";
 import { TASK_HINTS, TASK_LABELS } from "@/domain/labels";
-import { availableTasks, buildRound, type Focus } from "@/domain/practice";
+import { availableTasks, buildRound, roundCapacity, type Focus } from "@/domain/practice";
 import { newRound } from "@/domain/round";
 import { orderedSets } from "@/features/library/library-page";
 import { BottomBar, Page } from "@/ui/page";
 import { useScreen } from "@/ui/screen";
 import { SetIcon } from "@/ui/set-icon";
 
-const AMOUNTS = ["10", "20", "30", "50"] as const;
+const AMOUNTS: readonly string[] = ["10", "20", "30", "50"];
 
 export default function SetupPage() {
   const [params] = useSearchParams();
@@ -43,7 +43,8 @@ export default function SetupPage() {
     const asked = params.get("focus");
     return asked === "weak" || asked === "starred" ? asked : "all";
   });
-  const [amount, setAmount] = useState<string>("");
+  // "all" is every card the round can hold; a number past that is not offered.
+  const [amount, setAmount] = useState(() => (params.get("amount") === "all" ? "all" : ""));
   const [error, setError] = useState("");
   // With nothing chosen yet, the round draws from every set.
   const ids = chosen.length ? chosen : sets.map((set) => set.id);
@@ -65,7 +66,11 @@ export default function SetupPage() {
       return kept.length ? kept : [available[0]];
     });
   }, [available]);
-  const size = amount || String(AMOUNTS.find((value) => Number(value) >= (prefs.data?.practiceSize ?? 20)) ?? "20");
+  const capacity = useMemo(() => (loaded && tasks.length ? roundCapacity({ contents: data, tasks, focus, learning }) : null), [loaded, data, tasks, focus, learning]);
+  const offered = capacity === null ? AMOUNTS : AMOUNTS.filter((value) => Number(value) < capacity);
+  const wanted = amount || AMOUNTS.find((value) => Number(value) >= (prefs.data?.practiceSize ?? 20)) || "all";
+  const size = offered.includes(wanted) ? wanted : "all";
+  const empty = capacity === 0 ? (focus === "starred" ? "選的單字集裡沒有標星的單字。" : "這些題型在選的單字集裡沒有可以出的題目。") : "";
 
   if (library.data && !sets.length)
     return (
@@ -82,7 +87,7 @@ export default function SetupPage() {
     setTasks((current) => (current.includes(task) ? (current.length > 1 ? current.filter((value) => value !== task) : current) : [...current, task]));
   };
   const start = () => {
-    const items = buildRound({ contents: data, tasks, amount: Number(size), focus, learning });
+    const items = buildRound({ contents: data, tasks, amount: size === "all" ? Infinity : Number(size), focus, learning });
     if (!items.length) return setError(focus === "starred" ? "選的單字集裡沒有標星的單字。" : "這些題型在選的單字集裡沒有可以出的題目。");
     if (!saved) setStarting(true);
     saveRound(newRound(items, ids));
@@ -170,10 +175,16 @@ export default function SetupPage() {
       </section>
       <section className="grid gap-2">
         <h2 className="px-1 text-[0.8125rem] font-medium text-ink-muted">題數</h2>
-        <Segmented label="題數" onChange={setAmount} options={AMOUNTS.map((value) => ({ value, label: `${value} 題` }))} value={size} />
+        <Segmented
+          disabled={!capacity}
+          label="題數"
+          onChange={setAmount}
+          options={[...offered.map((value) => ({ value, label: value })), { value: "all", label: capacity ? `全部 ${capacity}` : "全部" }]}
+          value={size}
+        />
       </section>
-      {error ? <p className="message-in px-1 text-sm text-danger" role="alert">{error}</p> : null}
-      <BottomBar className="md:justify-self-start"><Button className="w-full shadow-[var(--elevation-glass)] md:w-auto" disabled={!loaded || !tasks.length} onClick={start} size="lg" variant="primary"><Play weight="fill" />開始練習</Button></BottomBar>
+      {error || empty ? <p className="message-in px-1 text-sm text-danger" role="alert">{error || empty}</p> : null}
+      <BottomBar className="md:justify-self-start"><Button className="w-full shadow-[var(--elevation-glass)] md:w-auto" disabled={!capacity} onClick={start} size="lg" variant="primary"><Play weight="fill" />開始練習</Button></BottomBar>
     </Page>
   );
 }

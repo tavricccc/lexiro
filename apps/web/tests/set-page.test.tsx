@@ -33,6 +33,7 @@ vi.mock("@/data/api", () => ({
   }),
   errorMessage: String,
   setRevisionListener: () => {},
+  setProgressListener: () => {},
 }));
 vi.mock("@/ui/offline-banner", () => ({ useOnline: () => true }));
 

@@ -10,6 +10,8 @@ describe("presentationOf", () => {
     ["/app/sets/a/questions/q", "push"],
     ["/app/practice", "push"],
     ["/app/me/data", "push"],
+    ["/app/progress/history", "push"],
+    ["/app/progress/history/r", "push"],
     ["/app/sets/new", "modal"],
     ["/app/sets/a/settings", "modal"],
     ["/app/sets/a/add", "modal"],
@@ -28,6 +30,7 @@ describe("tabOf", () => {
     expect(tabOf("/app/starred")).toBe("/app/library");
     expect(tabOf("/app/practice/run")).toBe("/app");
     expect(tabOf("/app/me/data")).toBe("/app/me");
+    expect(tabOf("/app/progress/history/r")).toBe("/app/progress");
     expect(tabOf("/app/nowhere")).toBeNull();
   });
 });
