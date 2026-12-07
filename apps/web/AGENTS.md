@@ -9,7 +9,9 @@ Lexiro 是純前端 SPA：Vite 8、React 19、React Router 8（data router，畫
 - UI 元件一律用 `packages/design-kit`（`design-kit`）；toast 從 `sonner` 匯入。主色是 pine green，顏色只用 design-kit 的 token class（`text-danger`、`text-positive`、`text-highlight`、`bg-accent-soft` …），不要寫死色碼。
 - Worker 的請求只走 `src/data/api.ts` 的 `api()`，錯誤用 `errorMessage()` 顯示。`ApiError.offline` 代表沒連上。
 - 資料格式在 `packages/contract`（`@lexiro/contract`，zod + 型別）。Worker 的 `src/contract` 是同一份的複本：改了這裡就複製過去（`cp packages/contract/src/*.ts ../worker/src/contract/`），兩邊一起跑檢查。只保留最新 API，不做版本並存或舊資料相容。
-- 離線是唯讀：教材從 query 的 IndexedDB 快取讀；練習答案由 `src/data/learning.ts` 在本機排隊，連線後分批送出。進行中的回合存在 localStorage `lexiro:round:<uid>`。
+- 離線是唯讀：教材從 query 的 IndexedDB 快取讀（每個 query 一筆，資料變了才寫）；練習答案由 `src/data/learning.ts` 在本機排隊，連線後分批送出。進行中的回合存在 localStorage：題目 `lexiro:round-cards:<uid>` 開局寫一次，進度 `lexiro:round:<uid>` 每答一題寫。
+- 帳號有兩個計數：`revision` 跟教材，`progress` 跟練習（作答、練習紀錄、目標、偏好）。`Lexiro-Progress(-Before)` 對得上快取的 `learning.revision` 才是自己的寫入、直接改快取；對不上就重抓 learning、rounds、prefs。這三個 query 的 `staleTime` 是 Infinity，靠 `/revision` 的 `progress` 判斷要不要重抓。
+- 練習紀錄：結果頁用 `keepRound()`（`src/data/history.ts`）把整輪存進本機佇列，答案送完才送紀錄（`flushPractice()`）；同一輪再存會取代舊的，所以結果頁補標星也會留下。太大的一輪由 `fitRecord()` 只留答錯的卡。
 - 「我」是入口頁，帳號、偏好、資料、AI 助理、關於、管理各自是子頁面（`src/features/me`）。新設定放進對應子頁，不要堆回入口頁。
 - 瀏覽器設定從 `NEXT_PUBLIC_*` 環境變數讀（`src/data/config.ts`）；`vercel.json` 負責 Firebase `/__/auth` proxy、舊網址轉址與 SPA fallback。
 - 一個 sense 的 `description` 一行一點、不加符號；用 `descriptionPoints()` 讀。`meaning` 只放中文意思（會當選項）。單字集裡的字一律 A→Z 顯示。

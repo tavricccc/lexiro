@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { Button, ConfirmDialog, ListGroup, ListRow, Panel, type ActionStatus } from "design-kit";
 import { api, errorMessage } from "@/data/api";
 import { deleteAccount, signOut, useAuth } from "@/data/auth";
-import { flushAnswers, usePendingAnswers } from "@/data/learning";
+import { flushPractice, usePendingAnswers } from "@/data/learning";
 import { queryClient } from "@/data/queries";
 import { useOnline } from "@/ui/offline-banner";
 import { Page } from "@/ui/page";
@@ -22,7 +22,7 @@ export default function AccountPage() {
   const sync = async () => {
     setSyncing("loading");
     try {
-      await flushAnswers();
+      await flushPractice();
       await queryClient.invalidateQueries();
       setSyncing("success");
       setTimeout(() => setSyncing("idle"), 1200);

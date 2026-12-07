@@ -144,10 +144,9 @@ export function useRound(id: string) {
 /** Removes a round from the history, on this device and the Worker. */
 export async function deleteRound(id: string) {
   const uid = currentAccount()?.uid;
-  if (uid && read(uid).some((record) => record.id === id)) {
-    write(uid, read(uid).filter((record) => record.id !== id));
-    // It may be on its way already; the Worker then keeps it until deleted there too.
-  }
+  if (uid && read(uid).some((record) => record.id === id)) write(uid, read(uid).filter((record) => record.id !== id));
+  // A copy already on its way must land before the delete, or it would come back.
+  await flushing?.catch(() => {});
   await api(`/rounds/${encodeURIComponent(id)}`, { method: "DELETE" });
   unlist(id);
   queryClient.removeQueries({ queryKey: keys.round(id), exact: true });

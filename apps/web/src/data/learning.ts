@@ -100,7 +100,7 @@ export function useLearning(): { learning: Learning; loading: boolean } {
 }
 
 /** Answers first, then finished rounds: a round's answers count before it shows in the history. */
-async function flushPractice() {
+export async function flushPractice() {
   await flushAnswers();
   await flushRounds();
 }
