@@ -40,6 +40,28 @@ describe("library API", () => {
     expect(((await read.json()) as any).words.map((w: any) => w.word)).toEqual(["bank"]);
   });
 
+  it("names the progress a practice write moved from and to, apart from the library revision", async () => {
+    const uid = randomUUID();
+    const send = (method: string, path: string, body?: unknown) =>
+      handleLibraryApi(new Request(`http://w${path}`, { method, body: body === undefined ? undefined : JSON.stringify(body) }), uid, new Library(db, { unlimited: true }));
+    await send("POST", "/sets", { name: "Unit" });
+    const goal = (await send("PUT", "/learning/goal", { goal: 30 }))!;
+    const revision = await (await send("GET", "/revision"))!.json();
+    expect([goal.headers.get("Lexiro-Revision"), goal.headers.get("Lexiro-Progress-Before"), goal.headers.get("Lexiro-Progress"), revision])
+      .toEqual([null, "0", "1", { revision: 1, progress: 1 }]);
+  });
+
+  it("keeps a finished round and lists it", async () => {
+    const uid = randomUUID(), lib = new Library(db, { unlimited: true });
+    const round = {
+      id: randomUUID(), setIds: [], tasks: ["reverse"], startedAt: "2026-11-13T09:00:00.000Z", endedAt: "2026-11-13T09:05:00.000Z",
+      total: 1, correct: 1, marked: [], items: [{ kind: "reverse" }], choices: [[2]],
+    };
+    await call(lib, uid, "POST", "/rounds", round);
+    const listed = (await call(lib, uid, "GET", "/rounds?limit=5"))!.body;
+    expect([listed.rounds.map((r: any) => r.id), listed.next]).toEqual([[round.id], null]);
+  });
+
   it("answers an unknown path with null so other handlers can take it", async () => {
     expect(await call(new Library(db), randomUUID(), "GET", "/rooms")).toBeNull();
   });

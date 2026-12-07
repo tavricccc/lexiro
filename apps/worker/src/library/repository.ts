@@ -1,15 +1,19 @@
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import {
-  applyAnswers,
   checkQuestion,
   compareWords,
   emptyLearning,
   newId,
   newShareCode,
+  nextLevel,
   normalizeWord,
   prefsInput,
   questionSenseIds,
+  ROUND_HISTORY_LIMIT,
+  ROUND_SIZE_LIMIT,
+  roundInput,
   type AnswerBatch,
+  type Familiarity,
   type CheckedQuestion,
   type DailyGoal,
   type Folder,
@@ -18,9 +22,13 @@ import {
   type Learning,
   type Prefs,
   type Question,
+  type RoundPage,
+  type RoundRecord,
+  type RoundSummary,
   type Sense,
   type SetInput,
   type SetSummary,
+  type Tally,
   type Word,
   type WordInput,
   type WordSet,
@@ -66,14 +74,25 @@ export interface QuestionReport {
 }
 export interface Backup { version: 1; exportedAt: string; folders: Folder[]; sets: SetContent[]; prefs: Prefs; goal: DailyGoal }
 
+/**
+ * The account's two counters: `revision` moves with every library write
+ * (folders, sets, words, questions, shares), `progress` with every other one
+ * (answers, rounds, goal, prefs).
+ */
+export type Counter = "revision" | "progress";
+export interface Revisions { revision: number; progress: number }
+
+interface SenseRow { sense_id: string; word_id: string; level: Familiarity; answered: number; correct: number; last_day: string }
+
 export class Library {
   constructor(readonly db: D1Database, readonly options: { unlimited?: boolean; now?: () => Date } = {}) {}
 
   /**
-   * The account revision just before this instance's first write and just
-   * after its last, so a client can tell its own change from someone else's.
+   * Each counter just before this instance's first write and just after its
+   * last, so a client can tell its own change from someone else's.
    */
   written: { before: number; after: number } | null = null;
+  progressed: { before: number; after: number } | null = null;
 
   private now() { return (this.options.now?.() ?? new Date()).toISOString(); }
 
@@ -93,34 +112,35 @@ export class Library {
   }
 
   /**
-   * Runs `statements` with the account revision raised and `rows` counted
-   * against the daily write limit, all in one transaction.
+   * Runs `statements` with one of the account's counters raised and `rows`
+   * counted against the daily write limit, all in one transaction. Returns
+   * the statements' own results.
    */
-  private async commit(uid: string, rows: number, statements: D1PreparedStatement[]) {
+  private async commit(uid: string, rows: number, statements: D1PreparedStatement[], counter: Counter = "revision") {
     const day = this.now().slice(0, 10);
     await this.requireQuota(uid, rows);
     const results = await this.db.batch([
       this.ensure(uid),
-      this.db.prepare("SELECT revision FROM accounts WHERE uid=?").bind(uid),
+      this.db.prepare(`SELECT ${counter} AS value FROM accounts WHERE uid=?`).bind(uid),
       ...statements,
       this.db.prepare(
-        "UPDATE accounts SET revision=revision+1, quota_writes=CASE WHEN quota_day=? THEN quota_writes+? ELSE ? END, quota_day=? WHERE uid=? RETURNING revision",
+        `UPDATE accounts SET ${counter}=${counter}+1, quota_writes=CASE WHEN quota_day=? THEN quota_writes+? ELSE ? END, quota_day=? WHERE uid=? RETURNING ${counter} AS value`,
       ).bind(day, rows, rows, day, uid),
     ]);
-    const before = (results[1].results[0] as { revision: number } | undefined)?.revision ?? 0;
-    const after = (results.at(-1)?.results[0] as { revision: number } | undefined)?.revision ?? before + 1;
-    this.written = { before: this.written?.before ?? before, after };
+    const before = (results[1].results[0] as { value: number } | undefined)?.value ?? 0;
+    const after = (results.at(-1)?.results[0] as { value: number } | undefined)?.value ?? before + 1;
+    const moved = counter === "revision" ? this.written : this.progressed;
+    const next = { before: moved?.before ?? before, after };
+    if (counter === "revision") this.written = next;
+    else this.progressed = next;
+    return results.slice(2, -1);
   }
 
-  async revision(uid: string): Promise<number> {
-    return (await this.db.prepare("SELECT revision FROM accounts WHERE uid=?").bind(uid).first<number>("revision")) ?? 0;
+  async revision(uid: string): Promise<Revisions> {
+    const row = await this.db.prepare("SELECT revision,progress FROM accounts WHERE uid=?").bind(uid).first<Revisions>();
+    return { revision: row?.revision ?? 0, progress: row?.progress ?? 0 };
   }
 
-  /** A stored receipt for this request id, or null when it is new. */
-  async receipt<T>(uid: string, id: string): Promise<T | null> {
-    const row = await this.db.prepare("SELECT result FROM receipts WHERE uid=? AND id=?").bind(uid, id).first<string>("result");
-    return row ? JSON.parse(row) : null;
-  }
   private storeReceipt(uid: string, id: string, result: unknown) {
     return this.db.prepare("INSERT OR IGNORE INTO receipts(uid,id,result,created_at) VALUES(?,?,?,?)").bind(uid, id, JSON.stringify(result), this.now());
   }
@@ -134,11 +154,11 @@ export class Library {
   }
   async putPrefs(uid: string, value: unknown): Promise<Prefs> {
     const prefs = prefsInput.parse(value);
-    await this.commit(uid, 1, [this.db.prepare("UPDATE accounts SET prefs=? WHERE uid=?").bind(JSON.stringify(prefs), uid)]);
+    await this.commit(uid, 1, [this.db.prepare("UPDATE accounts SET prefs=? WHERE uid=?").bind(JSON.stringify(prefs), uid)], "progress");
     return prefs;
   }
   async putGoal(uid: string, goal: DailyGoal) {
-    await this.commit(uid, 1, [this.db.prepare("UPDATE accounts SET goal=? WHERE uid=?").bind(goal, uid)]);
+    await this.commit(uid, 1, [this.db.prepare("UPDATE accounts SET goal=? WHERE uid=?").bind(goal, uid)], "progress");
   }
 
   // ---- reads ------------------------------------------------------------
@@ -251,10 +271,28 @@ export class Library {
     ]);
   }
 
-  private recount(uid: string, setId: string) {
+  /**
+   * Moves the set's `updatedAt` and its counts. A count given as a number is
+   * the one the write just read in full; `{ less }` subtracts what it removed,
+   * so a write that never read the whole set does not count it again.
+   */
+  private recount(uid: string, setId: string, counts: { words?: number | { less: number }; questions?: number | { less: number } }) {
+    const column = (name: string, value: number | { less: number } | undefined) =>
+      value === undefined ? name : typeof value === "number" ? String(Math.max(0, Math.trunc(value))) : `MAX(0,${name}-${Math.trunc(value.less)})`;
     return this.db.prepare(
-      "UPDATE sets SET word_count=(SELECT COUNT(*) FROM words WHERE uid=?1 AND set_id=?2), question_count=(SELECT COUNT(*) FROM questions WHERE uid=?1 AND set_id=?2), updated_at=?3 WHERE uid=?1 AND id=?2",
+      `UPDATE sets SET word_count=${column("word_count", counts.words)}, question_count=${column("question_count", counts.questions)}, updated_at=?3 WHERE uid=?1 AND id=?2`,
     ).bind(uid, setId, this.now());
+  }
+
+  /** The set's row and its words, without its questions. */
+  private async setWords(uid: string, setId: string): Promise<{ set: SetSummary; words: Word[] }> {
+    const [set, words] = await this.db.batch([
+      this.db.prepare("SELECT * FROM sets WHERE uid=? AND id=?").bind(uid, setId),
+      this.db.prepare("SELECT id,set_id,word,starred,senses,updated_at FROM words WHERE uid=? AND set_id=?").bind(uid, setId),
+    ]);
+    const row = set.results[0] as SetRow | undefined;
+    if (!row) throw httpError(404, "set_not_found", `Set ${setId} does not exist`);
+    return { set: setValue(row), words: (words.results as unknown as WordRow[]).map(wordValue) };
   }
 
   /** Statements removing questions, with their sense index. */
@@ -267,18 +305,24 @@ export class Library {
 
   /** Questions that practise any of these senses; they go when the sense goes. */
   private async questionsUsing(uid: string, senseIds: string[]): Promise<string[]> {
-    const rows = await this.selectIn<{ question_id: string }>("SELECT DISTINCT question_id FROM question_senses WHERE uid=? AND sense_id IN", uid, senseIds);
+    const rows = await this.selectIn<{ question_id: string }>("SELECT DISTINCT question_id FROM question_senses WHERE uid=? AND sense_id IN", [uid], senseIds);
     return [...new Set(rows.map((row) => row.question_id))];
   }
 
-  /** `sql` ending in `IN`, run over `values` in chunks: D1 binds at most 100 parameters. */
-  private async selectIn<T>(sql: string, uid: string, values: string[]): Promise<T[]> {
-    const rows: T[] = [];
-    for (let at = 0; at < values.length; at += 90) {
-      const chunk = values.slice(at, at + 90);
-      rows.push(...(await this.db.prepare(`${sql} (${chunk.map(() => "?").join(",")})`).bind(uid, ...chunk).all<T>()).results);
+  /**
+   * `sql` ending in `IN`, run over `values` after `params`, in chunks: D1
+   * binds at most 100 parameters. The chunks go in one batch.
+   */
+  private async selectIn<T>(sql: string, params: unknown[], values: string[]): Promise<T[]> {
+    const unique = [...new Set(values)];
+    if (!unique.length) return [];
+    const statements: D1PreparedStatement[] = [];
+    for (let at = 0; at < unique.length; at += 90) {
+      const chunk = unique.slice(at, at + 90);
+      statements.push(this.db.prepare(`${sql} (${chunk.map(() => "?").join(",")})`).bind(...params, ...chunk));
     }
-    return rows;
+    const results = statements.length === 1 ? [await statements[0].all<T>()] : await this.db.batch<T>(statements);
+    return results.flatMap((result) => result.results);
   }
 
   // ---- words ------------------------------------------------------------
@@ -289,7 +333,7 @@ export class Library {
    * id when edited; removing a sense removes the questions that practise it.
    */
   async putWords(uid: string, setId: string, values: WordInput[]): Promise<{ words: Word[]; removedQuestionIds: string[] }> {
-    const content = await this.setContent(uid, setId);
+    const content = await this.setWords(uid, setId);
     const byId = new Map(content.words.map((word) => [word.id, word]));
     const byNorm = new Map(content.words.map((word) => [normalizeWord(word.word), word]));
     const now = this.now();
@@ -329,7 +373,7 @@ export class Library {
         ).bind(uid, word.id, setId, word.word, normalizeWord(word.word), Number(word.starred), JSON.stringify(word.senses), now),
       ),
       ...this.dropQuestions(uid, removedQuestionIds),
-      this.recount(uid, setId),
+      this.recount(uid, setId, { words: byId.size, questions: { less: removedQuestionIds.length } }),
     ]);
     return { words: [...written.values()], removedQuestionIds };
   }
@@ -342,21 +386,24 @@ export class Library {
     ]);
   }
 
+  /** Reads only the words named, not the whole set. */
   async deleteWords(uid: string, setId: string, ids: string[]): Promise<{ removedQuestionIds: string[] }> {
-    const content = await this.setContent(uid, setId);
-    const doomed = content.words.filter((word) => ids.includes(word.id));
-    const removedQuestionIds = await this.questionsUsing(uid, doomed.flatMap((word) => word.senses.map((sense) => sense.id)));
+    await this.requireSet(uid, setId);
+    const doomed = await this.selectIn<{ id: string; senses: string }>("SELECT id,senses FROM words WHERE uid=? AND set_id=? AND id IN", [uid, setId], ids);
+    if (!doomed.length) return { removedQuestionIds: [] };
+    const senseIds = doomed.flatMap((word) => (JSON.parse(word.senses) as Sense[]).map((sense) => sense.id));
+    const removedQuestionIds = await this.questionsUsing(uid, senseIds);
     await this.commit(uid, doomed.length + removedQuestionIds.length, [
       ...doomed.map((word) => this.db.prepare("DELETE FROM words WHERE uid=? AND id=?").bind(uid, word.id)),
       ...this.dropQuestions(uid, removedQuestionIds),
-      this.recount(uid, setId),
+      this.recount(uid, setId, { words: { less: doomed.length }, questions: { less: removedQuestionIds.length } }),
     ]);
     return { removedQuestionIds };
   }
 
   /** Copies words into another set. Same spellings there gain the missing meanings. */
   async copyWords(uid: string, fromSetId: string, ids: string[], toSetId: string) {
-    const source = await this.setContent(uid, fromSetId);
+    const source = await this.setWords(uid, fromSetId);
     await this.requireSet(uid, toSetId);
     const words = source.words.filter((word) => ids.includes(word.id));
     return this.putWords(uid, toSetId, words.map((word) => ({
@@ -401,15 +448,18 @@ export class Library {
           ),
         ];
       }),
-      this.recount(uid, setId),
+      this.recount(uid, setId, { questions: content.questions.length + added }),
     ]);
     report.saved = valid.map((question) => question.id);
     return report;
   }
 
+  /** Reads only the questions named, not the whole set. */
   async deleteQuestions(uid: string, setId: string, ids: string[]) {
-    const owned = (await this.setContent(uid, setId)).questions.filter((question) => ids.includes(question.id)).map((question) => question.id);
-    await this.commit(uid, owned.length, [...this.dropQuestions(uid, owned), this.recount(uid, setId)]);
+    await this.requireSet(uid, setId);
+    const owned = (await this.selectIn<{ id: string }>("SELECT id FROM questions WHERE uid=? AND set_id=? AND id IN", [uid, setId], ids)).map((row) => row.id);
+    if (!owned.length) return { deleted: owned };
+    await this.commit(uid, owned.length, [...this.dropQuestions(uid, owned), this.recount(uid, setId, { questions: { less: owned.length } })]);
     return { deleted: owned };
   }
 
@@ -417,43 +467,110 @@ export class Library {
 
   async learning(uid: string): Promise<Learning> {
     const [account, senses, days, tasks] = await this.db.batch([
-      this.db.prepare("SELECT goal FROM accounts WHERE uid=?").bind(uid),
+      this.db.prepare("SELECT goal,progress FROM accounts WHERE uid=?").bind(uid),
       this.db.prepare("SELECT sense_id,word_id,level,answered,correct,last_day FROM learning_senses WHERE uid=?").bind(uid),
       this.db.prepare("SELECT day,answered,correct FROM learning_days WHERE uid=?").bind(uid),
       this.db.prepare("SELECT task,answered,correct FROM learning_tasks WHERE uid=?").bind(uid),
     ]);
     const learning = emptyLearning();
-    learning.goal = ((account.results[0] as { goal: number } | undefined)?.goal ?? 20) as DailyGoal;
-    for (const row of senses.results as { sense_id: string; word_id: string; level: 0 | 1 | 2 | 3; answered: number; correct: number; last_day: string }[])
-      learning.senses[row.sense_id] = { wordId: row.word_id, level: row.level, answered: row.answered, correct: row.correct, lastDay: row.last_day };
-    for (const row of days.results as { day: string; answered: number; correct: number }[]) learning.days[row.day] = { answered: row.answered, correct: row.correct };
-    for (const row of tasks.results as { task: string; answered: number; correct: number }[]) learning.tasks[row.task] = { answered: row.answered, correct: row.correct };
+    const row = account.results[0] as { goal: number; progress: number } | undefined;
+    learning.goal = (row?.goal ?? 20) as DailyGoal;
+    learning.revision = row?.progress ?? 0;
+    for (const sense of senses.results as unknown as SenseRow[])
+      learning.senses[sense.sense_id] = { wordId: sense.word_id, level: sense.level, answered: sense.answered, correct: sense.correct, lastDay: sense.last_day };
+    for (const day of days.results as { day: string; answered: number; correct: number }[]) learning.days[day.day] = { answered: day.answered, correct: day.correct };
+    for (const task of tasks.results as { task: string; answered: number; correct: number }[]) learning.tasks[task.task] = { answered: task.answered, correct: task.correct };
     return learning;
   }
 
-  /** Applies one queued batch of answers once; a resend changes nothing. */
+  /**
+   * Applies one queued batch of answers once; a resend changes nothing. The
+   * batch is folded here and added onto the stored tallies by upserts, so it
+   * takes one transaction and no reads. Familiarity depends on where it
+   * starts, so each sense carries its outcome from every starting level.
+   * Every upsert is skipped once the receipt exists; the receipt is written
+   * last, so in a transaction the check sees the state before this batch.
+   */
   async recordAnswers(uid: string, batch: AnswerBatch): Promise<{ applied: boolean }> {
-    if (await this.receipt(uid, `answers:${batch.batchId}`)) return { applied: false };
-    const senseIds = [...new Set(batch.answers.map((answer) => answer.senseId))];
-    const days = [...new Set(batch.answers.map((answer) => answer.day))];
-    const tasks = [...new Set(batch.answers.map((answer) => answer.task))];
-    const before = emptyLearning();
-    for (const row of await this.selectIn<{ sense_id: string; word_id: string; level: 0 | 1 | 2 | 3; answered: number; correct: number; last_day: string }>("SELECT sense_id,word_id,level,answered,correct,last_day FROM learning_senses WHERE uid=? AND sense_id IN", uid, senseIds))
-      before.senses[row.sense_id] = { wordId: row.word_id, level: row.level, answered: row.answered, correct: row.correct, lastDay: row.last_day };
-    for (const row of await this.selectIn<{ day: string; answered: number; correct: number }>("SELECT day,answered,correct FROM learning_days WHERE uid=? AND day IN", uid, days)) before.days[row.day] = row;
-    for (const row of await this.selectIn<{ task: string; answered: number; correct: number }>("SELECT task,answered,correct FROM learning_tasks WHERE uid=? AND task IN", uid, tasks)) before.tasks[row.task] = row;
-    const after = applyAnswers(before, batch.answers);
+    const receipt = `answers:${batch.batchId}`;
+    const senses = new Map<string, Tally & { wordId: string; lastDay: string; levels: Familiarity[] }>();
+    const days = new Map<string, Tally>();
+    const tasks = new Map<string, Tally>();
+    const add = (map: Map<string, Tally>, key: string, correct: boolean) => {
+      const tally = map.get(key) ?? { answered: 0, correct: 0 };
+      map.set(key, { answered: tally.answered + 1, correct: tally.correct + Number(correct) });
+    };
+    for (const answer of batch.answers) {
+      const sense = senses.get(answer.senseId) ?? { answered: 0, correct: 0, wordId: answer.wordId, lastDay: answer.day, levels: [0, 1, 2, 3] };
+      senses.set(answer.senseId, {
+        answered: sense.answered + 1,
+        correct: sense.correct + Number(answer.correct),
+        wordId: answer.wordId,
+        lastDay: answer.day > sense.lastDay ? answer.day : sense.lastDay,
+        levels: sense.levels.map((level) => nextLevel(level, answer.correct)),
+      });
+      add(days, answer.day, answer.correct);
+      add(tasks, answer.task, answer.correct);
+    }
+    const fresh = "WHERE NOT EXISTS (SELECT 1 FROM receipts WHERE uid=?1 AND id=?2)";
     const statements = [
-      ...senseIds.map((id) => {
-        const s = after.senses[id];
-        return this.db.prepare("INSERT OR REPLACE INTO learning_senses(uid,sense_id,word_id,level,answered,correct,last_day) VALUES(?,?,?,?,?,?,?)").bind(uid, id, s.wordId, s.level, s.answered, s.correct, s.lastDay);
-      }),
-      ...days.map((day) => this.db.prepare("INSERT OR REPLACE INTO learning_days(uid,day,answered,correct) VALUES(?,?,?,?)").bind(uid, day, after.days[day].answered, after.days[day].correct)),
-      ...tasks.map((task) => this.db.prepare("INSERT OR REPLACE INTO learning_tasks(uid,task,answered,correct) VALUES(?,?,?,?)").bind(uid, task, after.tasks[task].answered, after.tasks[task].correct)),
-      this.storeReceipt(uid, `answers:${batch.batchId}`, { applied: true }),
+      ...[...senses].map(([senseId, s]) => this.db.prepare(
+        `INSERT INTO learning_senses(uid,sense_id,word_id,level,answered,correct,last_day) SELECT ?1,?3,?4,?5,?9,?10,?11 ${fresh} ` +
+        "ON CONFLICT(uid,sense_id) DO UPDATE SET word_id=excluded.word_id, level=CASE level WHEN 0 THEN ?5 WHEN 1 THEN ?6 WHEN 2 THEN ?7 ELSE ?8 END, " +
+        "answered=answered+excluded.answered, correct=correct+excluded.correct, last_day=MAX(last_day,excluded.last_day)",
+      ).bind(uid, receipt, senseId, s.wordId, ...s.levels, s.answered, s.correct, s.lastDay)),
+      ...[...days].map(([day, t]) => this.db.prepare(
+        `INSERT INTO learning_days(uid,day,answered,correct) SELECT ?1,?3,?4,?5 ${fresh} ON CONFLICT(uid,day) DO UPDATE SET answered=answered+excluded.answered, correct=correct+excluded.correct`,
+      ).bind(uid, receipt, day, t.answered, t.correct)),
+      ...[...tasks].map(([task, t]) => this.db.prepare(
+        `INSERT INTO learning_tasks(uid,task,answered,correct) SELECT ?1,?3,?4,?5 ${fresh} ON CONFLICT(uid,task) DO UPDATE SET answered=answered+excluded.answered, correct=correct+excluded.correct`,
+      ).bind(uid, receipt, task, t.answered, t.correct)),
+      this.storeReceipt(uid, receipt, { applied: true }),
     ];
-    await this.commit(uid, statements.length, statements);
-    return { applied: true };
+    const results = await this.commit(uid, statements.length, statements, "progress");
+    return { applied: (results.at(-1)?.meta.changes ?? 0) > 0 };
+  }
+
+  // ---- practice history -------------------------------------------------
+
+  /** Keeps a finished round; sending the same round again stores it once. The oldest past the limit goes. */
+  async putRound(uid: string, value: unknown): Promise<{ saved: boolean }> {
+    const { items, choices, ...summary } = roundInput.parse(value);
+    const body = JSON.stringify({ items, choices });
+    if (new TextEncoder().encode(body).length > ROUND_SIZE_LIMIT) throw httpError(413, "round_too_large", `A round may take at most ${ROUND_SIZE_LIMIT} bytes`);
+    const [inserted] = await this.commit(uid, 1, [
+      this.db.prepare("INSERT INTO rounds(uid,id,ended_at,summary,body) VALUES(?,?,?,?,?) ON CONFLICT(uid,id) DO NOTHING")
+        .bind(uid, summary.id, summary.endedAt, JSON.stringify(summary), body),
+      this.db.prepare("DELETE FROM rounds WHERE uid=?1 AND id IN (SELECT id FROM rounds WHERE uid=?1 ORDER BY ended_at DESC, id DESC LIMIT -1 OFFSET ?2)")
+        .bind(uid, ROUND_HISTORY_LIMIT),
+    ], "progress");
+    return { saved: (inserted?.meta.changes ?? 0) > 0 };
+  }
+
+  /** Finished rounds, newest first, a page at a time; `before` is the previous page's `next`. */
+  async rounds(uid: string, before: string | null = null, limit = 30): Promise<RoundPage> {
+    const size = Math.max(1, Math.min(100, Math.trunc(limit) || 30));
+    const cursor = before ? before.split("|") : null;
+    const statement = cursor?.length === 2
+      ? this.db.prepare("SELECT ended_at,id,summary FROM rounds WHERE uid=? AND (ended_at,id)<(?,?) ORDER BY ended_at DESC, id DESC LIMIT ?").bind(uid, cursor[0], cursor[1], size + 1)
+      : this.db.prepare("SELECT ended_at,id,summary FROM rounds WHERE uid=? ORDER BY ended_at DESC, id DESC LIMIT ?").bind(uid, size + 1);
+    const rows = (await statement.all<{ ended_at: string; id: string; summary: string }>()).results;
+    const page = rows.slice(0, size);
+    const last = page.at(-1);
+    return {
+      rounds: page.map((row) => JSON.parse(row.summary) as RoundSummary),
+      next: rows.length > size && last ? `${last.ended_at}|${last.id}` : null,
+    };
+  }
+
+  async round(uid: string, id: string): Promise<RoundRecord> {
+    const row = await this.db.prepare("SELECT summary,body FROM rounds WHERE uid=? AND id=?").bind(uid, id).first<{ summary: string; body: string }>();
+    if (!row) throw httpError(404, "round_not_found", `Round ${id} does not exist`);
+    return { ...(JSON.parse(row.summary) as RoundSummary), ...(JSON.parse(row.body) as Pick<RoundRecord, "items" | "choices">) };
+  }
+
+  async deleteRound(uid: string, id: string) {
+    await this.commit(uid, 1, [this.db.prepare("DELETE FROM rounds WHERE uid=? AND id=?").bind(uid, id)], "progress");
   }
 
   // ---- backup -----------------------------------------------------------
@@ -576,7 +693,7 @@ export class Library {
   // ---- account ----------------------------------------------------------
 
   async deleteAccount(uid: string) {
-    await this.db.batch(["question_senses", "questions", "words", "sets", "folders", "learning_senses", "learning_days", "learning_tasks", "receipts", "shares", "accounts"].map((table) =>
+    await this.db.batch(["question_senses", "questions", "words", "sets", "folders", "learning_senses", "learning_days", "learning_tasks", "rounds", "receipts", "shares", "accounts"].map((table) =>
       this.db.prepare(`DELETE FROM ${table} WHERE uid=?`).bind(uid)));
   }
 }

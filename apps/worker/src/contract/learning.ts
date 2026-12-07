@@ -45,6 +45,12 @@ export interface Learning {
   days: Record<string, Tally>;
   senses: Record<string, SenseProgress>;
   tasks: Record<string, Tally>;
+  /**
+   * The account's progress revision this was read at. It rises with every
+   * write outside the library (answers, rounds, goal, prefs), so a client can
+   * tell from `/revision` alone whether another device practised since.
+   */
+  revision?: number;
 }
 
 export const emptyLearning = (): Learning => ({ goal: 20, days: {}, senses: {}, tasks: {} });
@@ -60,7 +66,8 @@ const add = (tally: Tally | undefined, correct: boolean): Tally => ({
 
 /** Applies answers in order. The server and the offline queue use the same rule. */
 export function applyAnswers(learning: Learning, answers: readonly LearningAnswer[]): Learning {
-  const next: Learning = { goal: learning.goal, days: { ...learning.days }, senses: { ...learning.senses }, tasks: { ...learning.tasks } };
+  if (!answers.length) return learning;
+  const next: Learning = { ...learning, days: { ...learning.days }, senses: { ...learning.senses }, tasks: { ...learning.tasks } };
   for (const answer of answers) {
     next.days[answer.day] = add(next.days[answer.day], answer.correct);
     next.tasks[answer.task] = add(next.tasks[answer.task], answer.correct);
@@ -73,6 +80,47 @@ export function applyAnswers(learning: Learning, answers: readonly LearningAnswe
     };
   }
   return next;
+}
+
+// ---- practice history ----
+
+/** Finished rounds an account keeps; the oldest goes when a new one passes this. */
+export const ROUND_HISTORY_LIMIT = 200;
+/** Bytes a stored round may take as JSON. */
+export const ROUND_SIZE_LIMIT = 512_000;
+
+/** What was answered on one step: an option, several, typed text, or null for a skip. */
+const roundChoice = z.union([z.number().int(), z.array(z.number().int()).max(20), z.string().max(1000), z.null()]);
+
+/**
+ * A finished round as the history keeps it: a summary, and its cards with
+ * what was answered, so it can be reviewed long after its sets changed. The
+ * cards are the client's own shape; the Worker stores them as they come.
+ */
+export const roundInput = z.strictObject({
+  id: z.uuid(),
+  setIds: z.array(z.string().min(1).max(80)).max(500),
+  tasks: z.array(z.enum(PRACTICE_TASKS)).min(1).max(PRACTICE_TASKS.length),
+  startedAt: z.iso.datetime(),
+  endedAt: z.iso.datetime(),
+  /** Steps answered and answered right; a passage counts each blank. */
+  total: z.number().int().min(1).max(5000),
+  correct: z.number().int().min(0).max(5000),
+  /** Words starred during the round, in its sets or not. */
+  marked: z.array(z.string().trim().min(1).max(200)).max(500),
+  items: z.array(z.record(z.string(), z.unknown())).min(1).max(200),
+  choices: z.array(z.array(roundChoice).max(40)).max(200),
+}).refine((round) => round.correct <= round.total, { message: "correct cannot pass total", path: ["correct"] })
+  .refine((round) => round.choices.length === round.items.length, { message: "one list of choices per card", path: ["choices"] });
+
+export type RoundInput = z.infer<typeof roundInput>;
+export type RoundSummary = Omit<RoundInput, "items" | "choices">;
+/** A stored round; `Item` and `Choice` are the client's card and answer types. */
+export type RoundRecord<Item = Record<string, unknown>, Choice = z.infer<typeof roundChoice>> = RoundSummary & { items: Item[]; choices: (Choice | null)[][] };
+export interface RoundPage {
+  rounds: RoundSummary[];
+  /** Pass as `before` for the next, older page; null on the last. */
+  next: string | null;
 }
 
 /** The local calendar day of a date, `YYYY-MM-DD`. */

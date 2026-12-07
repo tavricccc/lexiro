@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { answerBatch, goalInput, parseShareCode, wordInput } from "../contract";
+import { answerBatch, goalInput, parseShareCode, ROUND_SIZE_LIMIT, wordInput } from "../contract";
 import { HttpError, readBody } from "../http";
 import type { Backup, Library } from "./repository";
 
@@ -20,7 +20,7 @@ type Handler = (request: Request, uid: string, lib: Library, params: string[]) =
 const routes: [method: string, pattern: RegExp, handler: Handler][] = [
   ["GET", /^\/library$/, (_r, uid, lib) => lib.library(uid)],
   ["GET", /^\/starred$/, (_r, uid, lib) => lib.starred(uid)],
-  ["GET", /^\/revision$/, async (_r, uid, lib) => ({ revision: await lib.revision(uid) })],
+  ["GET", /^\/revision$/, (_r, uid, lib) => lib.revision(uid)],
 
   ["POST", /^\/folders$/, async (r, uid, lib) => lib.putFolder(uid, undefined, await json(r, anyObject) as never)],
   ["PUT", /^\/folders\/([^/]+)$/, async (r, uid, lib, [id]) => lib.putFolder(uid, id, await json(r, anyObject) as never)],
@@ -71,6 +71,14 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
     return { goal };
   }],
 
+  ["GET", /^\/rounds$/, (r, uid, lib) => {
+    const query = new URL(r.url).searchParams;
+    return lib.rounds(uid, query.get("before"), Number(query.get("limit") ?? 30));
+  }],
+  ["POST", /^\/rounds$/, async (r, uid, lib) => lib.putRound(uid, JSON.parse(await readBody(r, ROUND_SIZE_LIMIT + 64_000)))],
+  ["GET", /^\/rounds\/([^/]+)$/, (_r, uid, lib, [id]) => lib.round(uid, id)],
+  ["DELETE", /^\/rounds\/([^/]+)$/, async (_r, uid, lib, [id]) => (await lib.deleteRound(uid, id), { deleted: true })],
+
   ["GET", /^\/prefs$/, async (_r, uid, lib) => (await lib.prefs(uid)).prefs],
   ["PUT", /^\/prefs$/, async (r, uid, lib) => lib.putPrefs(uid, await json(r, anyObject))],
 
@@ -88,10 +96,10 @@ export async function handleLibraryApi(request: Request, uid: string, lib: Libra
     known = true;
     if (method !== request.method) continue;
     const body = await handler(request, uid, lib, match.slice(1).map(decodeURIComponent));
-    // A write names the revision it moved from and to (see Library.written).
-    const headers: Record<string, string> = lib.written
-      ? { "Lexiro-Revision-Before": String(lib.written.before), "Lexiro-Revision": String(lib.written.after) }
-      : {};
+    // A write names the counter it moved from and to (see Library.written).
+    const headers: Record<string, string> = {};
+    if (lib.written) Object.assign(headers, { "Lexiro-Revision-Before": String(lib.written.before), "Lexiro-Revision": String(lib.written.after) });
+    if (lib.progressed) Object.assign(headers, { "Lexiro-Progress-Before": String(lib.progressed.before), "Lexiro-Progress": String(lib.progressed.after) });
     return Response.json(body, { headers });
   }
   if (known) throw new HttpError(405, "method_not_allowed");

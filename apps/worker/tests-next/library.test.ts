@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import type { D1Database } from "@cloudflare/workers-types";
 import { Library } from "../src/library/repository";
-import { parseShareCode, SHARE_CODE_LENGTH } from "../src/contract";
+import { parseShareCode, ROUND_HISTORY_LIMIT, SHARE_CODE_LENGTH } from "../src/contract";
 import { libraryDb, rejection } from "./d1";
 
 let runtime: Awaited<ReturnType<typeof libraryDb>>["runtime"];
@@ -111,12 +111,45 @@ describe("sets and words", () => {
     expect([left, await lib.shared(id)]).toEqual([0, null]);
   });
 
-  it("raises the account revision on every write", async () => {
+  it("raises the library revision on a library write and leaves progress alone", async () => {
+    const { uid, lib } = account();
+    await lib.putSet(uid, undefined, { name: "S" });
+    const before = await lib.revision(uid);
+    await lib.putSet(uid, undefined, { name: "T" });
+    expect(await lib.revision(uid)).toEqual({ revision: before.revision + 1, progress: before.progress });
+  });
+
+  it("raises progress, not the library revision, when prefs change", async () => {
     const { uid, lib } = account();
     await lib.putSet(uid, undefined, { name: "S" });
     const before = await lib.revision(uid);
     await lib.putPrefs(uid, { practiceSize: 30 });
-    expect(await lib.revision(uid)).toBe(before + 1);
+    expect(await lib.revision(uid)).toEqual({ revision: before.revision, progress: before.progress + 1 });
+  });
+
+  it("keeps a set's counts right through adds and deletes", async () => {
+    const { uid, lib } = account();
+    const { set, word } = await setWithWord(lib, uid);
+    const { words } = await lib.putWords(uid, set.id, [{ word: "river", senses: [sense("河")] }, { word: "shore", senses: [sense("岸")] }]);
+    await lib.putQuestions(uid, set.id, [vocabulary(word.senses[0].id), vocabulary(word.senses[1].id), vocabulary(words[0].senses[0].id)]);
+    await lib.deleteWords(uid, set.id, [word.id, "word_missing"]);
+    await lib.deleteQuestions(uid, set.id, [(await lib.setContent(uid, set.id)).questions[0].id]);
+    const summary = await lib.requireSet(uid, set.id);
+    expect([summary.wordCount, summary.questionCount]).toEqual([2, 0]);
+  });
+
+  it("leaves the revision alone when a delete names nothing in the set", async () => {
+    const { uid, lib } = account();
+    const { set } = await setWithWord(lib, uid);
+    const before = await lib.revision(uid);
+    await lib.deleteWords(uid, set.id, ["word_missing"]);
+    await lib.deleteQuestions(uid, set.id, ["question_missing"]);
+    expect(await lib.revision(uid)).toEqual(before);
+  });
+
+  it("refuses to delete words of a set that does not exist", async () => {
+    const { uid, lib } = account();
+    expect((await rejection(lib.deleteWords(uid, "set_missing", ["w"]))).code).toBe("set_not_found");
   });
 
   it("stops writes past the daily limit", async () => {
@@ -181,6 +214,119 @@ describe("learning", () => {
     const { uid, lib } = account();
     await lib.recordAnswers(uid, batch("s1", [true, true, true, false]));
     expect((await lib.learning(uid)).senses.s1.level).toBe(2);
+  });
+
+  it("continues familiarity from where an earlier batch left it", async () => {
+    const { uid, lib } = account();
+    await lib.recordAnswers(uid, batch("s1", [true, true, true]));
+    await lib.recordAnswers(uid, batch("s1", [true, false]));
+    expect((await lib.learning(uid)).senses.s1).toMatchObject({ level: 2, answered: 5, correct: 4 });
+  });
+
+  it("adds a batch onto the day's and the task's tallies", async () => {
+    const { uid, lib } = account();
+    await lib.recordAnswers(uid, batch("s1", [true, false]));
+    await lib.recordAnswers(uid, batch("s2", [true]));
+    const learning = await lib.learning(uid);
+    expect([learning.days["2026-11-13"], learning.tasks.meaning]).toEqual([{ answered: 3, correct: 2 }, { answered: 3, correct: 2 }]);
+  });
+
+  it("keeps the latest day a sense was practised", async () => {
+    const { uid, lib } = account();
+    await lib.recordAnswers(uid, { batchId: randomUUID(), answers: [{ senseId: "s1", wordId: "w", task: "meaning", correct: true, day: "2026-11-20" }] });
+    await lib.recordAnswers(uid, batch("s1", [true]));
+    expect((await lib.learning(uid)).senses.s1.lastDay).toBe("2026-11-20");
+  });
+
+  it("reports a resent batch as not applied", async () => {
+    const { uid, lib } = account();
+    const answers = batch("s1", [true]);
+    await lib.recordAnswers(uid, answers);
+    expect(await lib.recordAnswers(uid, answers)).toEqual({ applied: false });
+  });
+
+  it("raises progress, not the library revision, when answers arrive", async () => {
+    const { uid, lib } = account();
+    await lib.putSet(uid, undefined, { name: "S" });
+    const before = await lib.revision(uid);
+    await lib.recordAnswers(uid, batch("s1", [true]));
+    expect(await lib.revision(uid)).toEqual({ revision: before.revision, progress: before.progress + 1 });
+  });
+
+  it("reads learning with the progress it was read at", async () => {
+    const { uid, lib } = account();
+    await lib.recordAnswers(uid, batch("s1", [true]));
+    await lib.putGoal(uid, 30);
+    expect(await lib.learning(uid)).toMatchObject({ goal: 30, revision: 2 });
+  });
+});
+
+describe("practice history", () => {
+  const round = (endedAt: string, extra: Record<string, unknown> = {}) => ({
+    id: randomUUID(), setIds: ["set_1"], tasks: ["meaning"], startedAt: "2026-11-13T09:00:00.000Z", endedAt,
+    total: 2, correct: 1, marked: ["shore"],
+    items: [{ kind: "meaning", word: "bank" }, { kind: "meaning", word: "river" }], choices: [[0], [null]], ...extra,
+  });
+
+  it("lists finished rounds newest first without their cards", async () => {
+    const { uid, lib } = account();
+    const older = round("2026-11-13T09:10:00.000Z");
+    const newer = round("2026-11-14T09:10:00.000Z");
+    await lib.putRound(uid, older);
+    await lib.putRound(uid, newer);
+    const { rounds } = await lib.rounds(uid);
+    expect(rounds.map((r) => [r.id, "items" in r])).toEqual([[newer.id, false], [older.id, false]]);
+  });
+
+  it("reads one round back with its cards and answers", async () => {
+    const { uid, lib } = account();
+    const sent = round("2026-11-13T09:10:00.000Z");
+    await lib.putRound(uid, sent);
+    expect(await lib.round(uid, sent.id)).toEqual(sent);
+  });
+
+  it("stores a resent round once", async () => {
+    const { uid, lib } = account();
+    const sent = round("2026-11-13T09:10:00.000Z");
+    await lib.putRound(uid, sent);
+    expect([await lib.putRound(uid, sent), (await lib.rounds(uid)).rounds.length]).toEqual([{ saved: false }, 1]);
+  });
+
+  it("pages through rounds with the cursor it hands out", async () => {
+    const { uid, lib } = account();
+    for (const day of [11, 12, 13]) await lib.putRound(uid, round(`2026-11-${day}T09:10:00.000Z`));
+    const first = await lib.rounds(uid, null, 2);
+    const second = await lib.rounds(uid, first.next, 2);
+    expect([first.rounds.map((r) => r.endedAt.slice(8, 10)), second.rounds.map((r) => r.endedAt.slice(8, 10)), second.next]).toEqual([["13", "12"], ["11"], null]);
+  });
+
+  it("drops the oldest round once the history is full", async () => {
+    const { uid, lib } = account();
+    const oldest = round("2026-01-01T00:00:00.000Z");
+    await lib.putRound(uid, oldest);
+    await db.batch(Array.from({ length: ROUND_HISTORY_LIMIT }, (_, index) => db.prepare("INSERT INTO rounds(uid,id,ended_at,summary,body) VALUES(?,?,?,?,?)")
+      .bind(uid, `r${index}`, `2026-06-01T00:00:${String(index % 60).padStart(2, "0")}.${String(index).padStart(3, "0")}Z`, "{}", "{}")));
+    await lib.putRound(uid, round("2026-12-01T00:00:00.000Z"));
+    expect((await rejection(lib.round(uid, oldest.id))).code).toBe("round_not_found");
+  });
+
+  it("refuses a round whose right answers pass its total", async () => {
+    const { uid, lib } = account();
+    await expect(lib.putRound(uid, round("2026-11-13T09:10:00.000Z", { correct: 3 }))).rejects.toThrow("correct cannot pass total");
+  });
+
+  it("deletes a round", async () => {
+    const { uid, lib } = account();
+    const sent = round("2026-11-13T09:10:00.000Z");
+    await lib.putRound(uid, sent);
+    await lib.deleteRound(uid, sent.id);
+    expect((await lib.rounds(uid)).rounds).toEqual([]);
+  });
+
+  it("raises progress, not the library revision, when a round is kept", async () => {
+    const { uid, lib } = account();
+    await lib.putRound(uid, round("2026-11-13T09:10:00.000Z"));
+    expect(await lib.revision(uid)).toEqual({ revision: 0, progress: 1 });
   });
 });
 

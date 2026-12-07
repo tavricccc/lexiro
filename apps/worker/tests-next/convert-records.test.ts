@@ -50,7 +50,8 @@ beforeAll(async () => {
     db.prepare("INSERT INTO cloud_learning(uid,device_id,data,updated_at) VALUES(?,?,?,0)").bind(UID, "d2", device(3, 2, 30, "2026-09-05")),
     db.prepare("INSERT INTO set_shares(id,owner_uid,set_id,created_at) VALUES(?,?,?,?)").bind("11111111-1111-4111-8111-111111111111", UID, "s1", T),
   ]);
-  await migrate(db, "library-migrations", (file) => file.startsWith("0009"));
+  // The conversion, then every migration after it, as a deploy would apply them.
+  await migrate(db, "library-migrations", (file) => file >= "0009");
   content = await new Library(db).setContent(UID, "s1");
 });
 afterAll(() => runtime.dispose());
