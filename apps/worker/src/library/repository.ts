@@ -533,18 +533,22 @@ export class Library {
 
   // ---- practice history -------------------------------------------------
 
-  /** Keeps a finished round; sending the same round again stores it once. The oldest past the limit goes. */
-  async putRound(uid: string, value: unknown): Promise<{ saved: boolean }> {
+  /**
+   * Keeps a finished round. Sending the same round again replaces it, so
+   * stars added on its results after it was first sent are kept too. The
+   * oldest past the limit goes.
+   */
+  async putRound(uid: string, value: unknown): Promise<{ kept: true }> {
     const { items, choices, ...summary } = roundInput.parse(value);
     const body = JSON.stringify({ items, choices });
     if (new TextEncoder().encode(body).length > ROUND_SIZE_LIMIT) throw httpError(413, "round_too_large", `A round may take at most ${ROUND_SIZE_LIMIT} bytes`);
-    const [inserted] = await this.commit(uid, 1, [
-      this.db.prepare("INSERT INTO rounds(uid,id,ended_at,summary,body) VALUES(?,?,?,?,?) ON CONFLICT(uid,id) DO NOTHING")
+    await this.commit(uid, 1, [
+      this.db.prepare("INSERT INTO rounds(uid,id,ended_at,summary,body) VALUES(?,?,?,?,?) ON CONFLICT(uid,id) DO UPDATE SET ended_at=excluded.ended_at,summary=excluded.summary,body=excluded.body")
         .bind(uid, summary.id, summary.endedAt, JSON.stringify(summary), body),
       this.db.prepare("DELETE FROM rounds WHERE uid=?1 AND id IN (SELECT id FROM rounds WHERE uid=?1 ORDER BY ended_at DESC, id DESC LIMIT -1 OFFSET ?2)")
         .bind(uid, ROUND_HISTORY_LIMIT),
     ], "progress");
-    return { saved: (inserted?.meta.changes ?? 0) > 0 };
+    return { kept: true };
   }
 
   /** Finished rounds, newest first, a page at a time; `before` is the previous page's `next`. */

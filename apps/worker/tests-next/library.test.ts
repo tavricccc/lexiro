@@ -289,7 +289,16 @@ describe("practice history", () => {
     const { uid, lib } = account();
     const sent = round("2026-11-13T09:10:00.000Z");
     await lib.putRound(uid, sent);
-    expect([await lib.putRound(uid, sent), (await lib.rounds(uid)).rounds.length]).toEqual([{ saved: false }, 1]);
+    await lib.putRound(uid, sent);
+    expect((await lib.rounds(uid)).rounds.length).toBe(1);
+  });
+
+  it("keeps the stars a round gained after it was first sent", async () => {
+    const { uid, lib } = account();
+    const sent = round("2026-11-13T09:10:00.000Z");
+    await lib.putRound(uid, sent);
+    await lib.putRound(uid, { ...sent, marked: ["shore", "coast"] });
+    expect((await lib.round(uid, sent.id)).marked).toEqual(["shore", "coast"]);
   });
 
   it("pages through rounds with the cursor it hands out", async () => {

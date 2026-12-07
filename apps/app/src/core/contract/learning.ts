@@ -87,8 +87,9 @@ export function applyAnswers(learning: Learning, answers: readonly LearningAnswe
 
 /** Finished rounds an account keeps; the oldest goes when a new one passes this. */
 export const ROUND_HISTORY_LIMIT = 200;
-/** Bytes a stored round may take as JSON. */
+/** Bytes a stored round may take as JSON, and cards it may hold. */
 export const ROUND_SIZE_LIMIT = 512_000;
+export const ROUND_ITEM_LIMIT = 200;
 
 /** What was answered on one step: an option, several, typed text, or null for a skip. */
 const roundChoice = z.union([z.number().int(), z.array(z.number().int()).max(20), z.string().max(1000), z.null()]);
@@ -109,8 +110,8 @@ export const roundInput = z.strictObject({
   correct: z.number().int().min(0).max(5000),
   /** Words starred during the round, in its sets or not. */
   marked: z.array(z.string().trim().min(1).max(200)).max(500),
-  items: z.array(z.record(z.string(), z.unknown())).min(1).max(200),
-  choices: z.array(z.array(roundChoice).max(40)).max(200),
+  items: z.array(z.record(z.string(), z.unknown())).min(1).max(ROUND_ITEM_LIMIT),
+  choices: z.array(z.array(roundChoice).max(40)).max(ROUND_ITEM_LIMIT),
 }).refine((round) => round.correct <= round.total, { message: "correct cannot pass total", path: ["correct"] })
   .refine((round) => round.choices.length === round.items.length, { message: "one list of choices per card", path: ["choices"] });
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { advance, choose, finished, lookBack, newRound, result, toRecord, usedBankOptions } from "@/domain/round";
+import { advance, choose, finished, fitRecord, lookBack, newRound, recordSteps, result, toRecord, usedBankOptions } from "@/domain/round";
 import type { PracticeItem, Step } from "@/domain/practice";
 
 const step = (answer: number) => ({ prompt: "p", options: ["a", "b", "c", "d"], answer, senseId: "s", wordId: "w" });
@@ -63,5 +63,28 @@ describe("history record", () => {
     const word = { kind: "meaning" as const, word: "bank", sense: { id: "x", pos: "n.", meaning: "銀行", examples: ["one", "two"], description: undefined, supplementary: false }, steps: [{ prompt: "bank", options: ["銀行", "河"], answer: 0, senseId: "x", wordId: "w" }] as [Step] };
     const record = toRecord(newRound([word], []), new Date());
     expect(record.items[0].kind === "meaning" && record.items[0].sense.examples).toEqual(["one"]);
+  });
+});
+
+describe("fitting a record", () => {
+  const many = (count: number, wrong: (index: number) => boolean) => {
+    let played = newRound(Array.from({ length: count }, (_, index): PracticeItem => ({ kind: "vocabulary", questionId: `q${index}`, steps: [step(0)] })), []);
+    for (let index = 0; index < count; index++) played = advance(choose(played, wrong(index) ? 1 : 0));
+    return toRecord(played, new Date());
+  };
+
+  it("keeps a round that fits as it is", () => {
+    const record = many(30, (index) => index % 3 === 0);
+    expect(fitRecord(record)).toBe(record);
+  });
+
+  it("keeps the missed cards of a round too big to keep whole", () => {
+    const fitted = fitRecord(many(450, (index) => index % 3 === 0));
+    expect([fitted.items.length, fitted.total, recordSteps(fitted)]).toEqual([150, 450, 150]);
+  });
+
+  it("keeps the first cards of a round too big to keep whole with nothing missed", () => {
+    const fitted = fitRecord(many(450, () => false));
+    expect(fitted.items.length).toBe(200);
   });
 });

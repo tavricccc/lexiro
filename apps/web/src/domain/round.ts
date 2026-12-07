@@ -1,4 +1,4 @@
-import type { PracticeTask, RoundRecord, RoundSummary } from "@lexiro/contract";
+import { ROUND_ITEM_LIMIT, ROUND_SIZE_LIMIT, type PracticeTask, type RoundRecord, type RoundSummary } from "@lexiro/contract";
 import { isCustomStep, isRight, type Choice } from "./custom";
 import type { PracticeItem } from "./practice";
 
@@ -121,6 +121,32 @@ export function toRecord(round: Round, endedAt: Date): PracticeRecord {
     choices: round.choices.map((card) => card.map((choice) => choice ?? null)),
   };
 }
+
+const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
+
+/**
+ * A record the history can keep. A round past its limits (a whole set at
+ * once) keeps its missed cards, what its review is for, as many as fit; a
+ * round with none missed keeps its first cards. Its score stays the whole
+ * round's, so fewer steps than `total` means some were left out.
+ */
+export function fitRecord(record: PracticeRecord): PracticeRecord {
+  if (record.items.length <= ROUND_ITEM_LIMIT && bytes(record) <= ROUND_SIZE_LIMIT) return record;
+  const missed = new Set(result(record).missed);
+  const indices = record.items.map((_, index) => index);
+  const wanted = missed.size ? indices.filter((index) => missed.has(record.items[index])) : indices;
+  let keep = wanted.slice(0, ROUND_ITEM_LIMIT);
+  const pick = (chosen: number[]) => ({ ...record, items: chosen.map((index) => record.items[index]), choices: chosen.map((index) => record.choices[index] ?? []) });
+  let fitted = pick(keep);
+  while (keep.length > 1 && bytes(fitted) > ROUND_SIZE_LIMIT) {
+    keep = keep.slice(0, Math.max(1, Math.floor(keep.length * 0.8)));
+    fitted = pick(keep);
+  }
+  return fitted;
+}
+
+/** Steps a record holds; fewer than its `total` when `fitRecord` left some out. */
+export const recordSteps = (record: Pick<PracticeRecord, "items">) => record.items.reduce((sum, item) => sum + item.steps.length, 0);
 
 /** The list entry of a record. */
 export const summaryOf = ({ items: _items, choices: _choices, ...summary }: PracticeRecord): RoundSummary => summary;
