@@ -8,7 +8,7 @@ Firebase ID token／Origin → App Check（選用）→ D1 教材／同步／MCP
 
 ## 本機
 
-使用 PowerShell 7，配置 `.dev.vars` 後執行：
+PowerShell 或 bash 都可以（Node 24）。本機設定寫在 `wrangler.agent-local.toml` 的 `[vars]`，需要 secret 時放 `.dev.vars`（已被 `.gitignore` 排除）：
 
 ```powershell
 npm ci
@@ -34,4 +34,4 @@ npm run build
 - [D1 Agent 部署](docs/agent-deployment.md)
 - [決策與驗收紀錄](docs/product-decisions.md)
 
-共用契約 4.9.0 來自 frontend packages/agent-contract，以 vendor tgz 固定。Agent D1 migration 至 0005，教材 D1 至 0006；正式是否套齊以部署紀錄為準。Main push 會部署 Agent，普通本機檢查不會；本地通過不等於真實 Firebase／D1、Cron 或 Cloudflare CPU 已驗收。
+資料格式在 `src/contract`，是 `../web/packages/contract` 的複本：先改網頁那份，再執行 `node scripts/sync-contract.mjs`。Migration 在 `agent-migrations/`（Agent 授權）與 `library-migrations/`（教材），正式環境套到哪一版以部署紀錄為準。Main push 會部署 Agent，PR 與本機檢查不會；本地通過不等於真實 Firebase／D1、Cron 或 Cloudflare CPU 已驗收。
