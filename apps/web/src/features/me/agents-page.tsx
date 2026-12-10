@@ -4,6 +4,7 @@ import { Copy, LinkBreak, Robot } from "@phosphor-icons/react";
 import { toast } from "sonner";
 import { Button, ConfirmDialog, EmptyState, ListGroup, ListRow, Panel, useLast, type ActionStatus } from "design-kit";
 import { api, errorMessage } from "@/data/api";
+import { AGENT_EXAMPLES } from "@/domain/agent-examples";
 import { workerUrl } from "@/data/config";
 import { Loaded, Page } from "@/ui/page";
 
@@ -15,7 +16,8 @@ export default function AgentsPage() {
   const asked = useLast(revoking);
   const [status, setStatus] = useState<ActionStatus>("idle");
   const endpoint = `${workerUrl}/mcp`;
-  const copy = () => navigator.clipboard.writeText(endpoint).then(() => toast.success("已複製網址"), () => toast.error("無法複製，請手動選取。"));
+  const copyText = (text: string, done: string) => navigator.clipboard.writeText(text).then(() => toast.success(done), () => toast.error("無法複製，請手動選取。"));
+  const copy = () => copyText(endpoint, "已複製網址");
   const revoke = async () => {
     if (!revoking) return;
     setStatus("loading");
@@ -39,6 +41,17 @@ export default function AgentsPage() {
         </div>
         <p className="text-[0.8125rem] text-ink-muted">在助理的「新增連接器」貼上這個網址，依指示用你的 Lexiro 帳號登入並允許存取即可。</p>
       </Panel>
+      <ListGroup footer="連上之後直接用中文跟助理說。助理刪除東西前會先問你。" title="可以這樣請助理">
+        {AGENT_EXAMPLES.map((example) => (
+          <li className="flex items-start gap-3 px-4 py-3" key={example.title}>
+            <div className="min-w-0 flex-1">
+              <p className="text-[0.8125rem] text-ink-muted">{example.title}</p>
+              <p className="text-base">{example.prompt}</p>
+            </div>
+            <Button aria-label={`複製「${example.title}」的說法`} onClick={() => void copyText(example.prompt, "已複製，貼給助理就好")} size="icon-sm" variant="ghost"><Copy weight="bold" /></Button>
+          </li>
+        ))}
+      </ListGroup>
       <Loaded query={connections}>
         {(list) => list.length ? (
           <ListGroup footer="中斷後，該助理就不能再讀寫你的單字集，需要時可以重新連線。" title="已連線">

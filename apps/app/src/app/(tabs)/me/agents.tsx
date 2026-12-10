@@ -6,6 +6,7 @@ import { IconButton } from "@/components/ui/button";
 import { SyncRefreshControl } from "@/components/sync-refresh-control";
 import { EmptyState, Loaded, Panel, Screen } from "@/components/ui/layout";
 import { ListGroup, ListRow } from "@/components/ui/list";
+import { AGENT_EXAMPLES } from "@/core/domain/agent-examples";
 import { api, errorMessage, workerUrl } from "@/data/api";
 import { keys } from "@/data/queries";
 import { haptics } from "@/lib/haptics";
@@ -31,6 +32,13 @@ export default function AgentsScreen() {
     void Clipboard.setStringAsync(endpoint).then(() => {
       haptics.success();
       toast.success("已複製 MCP 網址");
+    });
+  };
+
+  const copyExample = (prompt: string) => {
+    void Clipboard.setStringAsync(prompt).then(() => {
+      haptics.success();
+      toast.success("已複製，貼給助理就好");
     });
   };
 
@@ -79,6 +87,28 @@ export default function AgentsScreen() {
           在助理的「新增連接器」貼上這個網址，依指示用你的 Lexiro 帳號登入並允許存取即可。
         </Text>
       </Panel>
+
+      <ListGroup
+        title="可以這樣請助理"
+        footer="連上之後直接用中文跟助理說。助理刪除東西前會先問你。"
+      >
+        {AGENT_EXAMPLES.map((example) => (
+          <ListRow
+            key={example.title}
+            title={example.title}
+            subtitle={example.prompt}
+            onPress={() => copyExample(example.prompt)}
+            accessory={
+              <IconButton
+                label={`複製「${example.title}」的說法`}
+                icon="doc.on.doc"
+                size={36}
+                onPress={() => copyExample(example.prompt)}
+              />
+            }
+          />
+        ))}
+      </ListGroup>
 
       <Loaded query={connections}>
         {(list) =>
