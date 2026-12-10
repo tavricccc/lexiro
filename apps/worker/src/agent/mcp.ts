@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
-import { CUSTOM_KIND, LENGTH_RANGES, PARTS_OF_SPEECH, QUESTION_KINDS, type Difficulty, type Question, type QuestionKind, type Word } from "../contract";
+import { CUSTOM_KIND, LENGTH_RANGES, PARTS_OF_SPEECH, QUESTION_KINDS, type Difficulty, type Question, type QuestionKind, type Word, type WordSet } from "../contract";
 import { HttpError, httpError, issueText } from "../http";
 import type { Library, SetContent } from "../library/repository";
 import { CUSTOM_RULES, questionPrompt, QUESTION_CACHE_KEY } from "../question-prompts";
@@ -51,6 +51,8 @@ generated_questions{kind,difficulty,output,senseIds?,mode?} output follows promp
 put_questions{questions,mode?} questions in stored format (as read returns them), including 自由題型 (kind custom, see prompt(custom)); with an existing id it replaces that question.
 rename_set{name}, move_set{folderId|null}, create_folder{name,parentId?}, update_folder{folderId,name?,parentId?}
 mode: "partial" (default) saves valid items and reports the rest; "atomic" saves nothing on any error. At most 100 questions per write.`;
+const WRITE_ACTIONS = ["put_words", "mark_words", "generated_questions", "put_questions", "rename_set", "move_set", "create_folder", "update_folder"] as const;
+const DELETE_ACTIONS = ["delete_words", "delete_questions", "delete_set", "delete_folder"] as const;
 const DELETE = `Delete, irreversible; confirm with the user first. action by type: delete_words{wordIds} (also removes the questions that use them), delete_questions{questionIds}, delete_set, delete_folder{folderId} (its sets move to the parent folder).`;
 const VALIDATE = `Check generated questions without writing; same report as write generated_questions.`;
 
@@ -79,6 +81,18 @@ function page<T>(items: T[], request: ReadRequest) {
   const slice = items.slice(from, from + limit);
   return { total: items.length, from, items: slice, ...(from + limit < items.length ? { next: from + limit } : {}) };
 }
+
+/** The ids asked for that the store did not have, for honest reports. */
+const missing = (asked: string[], found: string[]) => {
+  const have = new Set(found);
+  return [...new Set(asked.filter((id) => !have.has(id)))];
+};
+/** Fails when nothing matched, so an Agent never reports a change that did not happen. */
+function nothingMatched(code: string, noun: string, asked: string[]): never {
+  throw httpError(404, code, `None of these ${noun} are in this set: ${asked.slice(0, 5).join(", ")}${asked.length > 5 ? ", …" : ""}. Read the set to get current ids.`);
+}
+/** The stored fields of a set, without the ids, dates and counts putSet rejects. */
+const SET_FIELDS = ({ name, folderId, hue, icon, order }: WordSet) => ({ name, folderId, hue, icon, order });
 
 export class AgentTools {
   constructor(readonly lib: Library, readonly identity: AgentIdentity) {}
@@ -209,8 +223,10 @@ export class AgentTools {
       }
       case "mark_words": {
         const { wordIds, starred } = input({ wordIds: z.array(z.string()).min(1).max(500), starred: z.boolean() });
-        await lib.starWords(uid, setId, wordIds, starred);
-        return { marked: wordIds.length, starred };
+        const { marked } = await lib.starWords(uid, setId, wordIds, starred);
+        if (!marked.length) nothingMatched("word_not_found", "words", wordIds);
+        const notFound = missing(wordIds, marked);
+        return { marked: marked.length, starred, ...(notFound.length ? { notFound } : {}) };
       }
       case "generated_questions": {
         const args = input({ kind, difficulty, output: z.unknown(), senseIds: z.array(z.string()).optional(), mode: z.enum(["atomic", "partial"]).default("partial") });
@@ -225,16 +241,16 @@ export class AgentTools {
       case "rename_set": {
         const { name } = input({ name: z.string() });
         const set = await lib.requireSet(uid, setId);
-        return { set: await lib.putSet(uid, setId, { ...set, name }) };
+        return { set: await lib.putSet(uid, setId, { ...SET_FIELDS(set), name }) };
       }
       case "move_set": {
         this.noScope();
         const { folderId } = input({ folderId: z.string().nullable() });
         const set = await lib.requireSet(uid, setId);
-        return { set: await lib.putSet(uid, setId, { ...set, folderId }) };
+        return { set: await lib.putSet(uid, setId, { ...SET_FIELDS(set), folderId }) };
       }
       default:
-        throw httpError(400, "unsupported_action", `Unknown write action ${action.type}`);
+        throw httpError(400, "unsupported_action", `Unknown write action ${action.type}. write takes: ${WRITE_ACTIONS.join(", ")}${(DELETE_ACTIONS as readonly string[]).includes(action.type) ? `; ${action.type} belongs to the delete tool` : ""}`);
     }
   }
 
@@ -243,32 +259,49 @@ export class AgentTools {
     if (action.type === "delete_folder") {
       this.noScope();
       const { folderId } = input({ folderId: z.string() });
-      await this.lib.deleteFolder(this.uid, folderId);
+      if (!(await this.lib.deleteFolder(this.uid, folderId))) throw httpError(404, "folder_not_found", `Folder ${folderId} does not exist`);
       return { deleted: folderId };
     }
     const setId = this.setId(setIdValue);
     switch (action.type) {
-      case "delete_words": return this.lib.deleteWords(this.uid, setId, input({ wordIds: z.array(z.string()).min(1).max(500) }).wordIds);
-      case "delete_questions": return this.lib.deleteQuestions(this.uid, setId, input({ questionIds: z.array(z.string()).min(1).max(500) }).questionIds);
+      case "delete_words": {
+        const { wordIds } = input({ wordIds: z.array(z.string()).min(1).max(500) });
+        const result = await this.lib.deleteWords(this.uid, setId, wordIds);
+        if (!result.deleted.length) nothingMatched("word_not_found", "words", wordIds);
+        const notFound = missing(wordIds, result.deleted);
+        return { ...result, ...(notFound.length ? { notFound } : {}) };
+      }
+      case "delete_questions": {
+        const { questionIds } = input({ questionIds: z.array(z.string()).min(1).max(500) });
+        const result = await this.lib.deleteQuestions(this.uid, setId, questionIds);
+        if (!result.deleted.length) nothingMatched("question_not_found", "questions", questionIds);
+        const notFound = missing(questionIds, result.deleted);
+        return { ...result, ...(notFound.length ? { notFound } : {}) };
+      }
       case "delete_set":
         await this.lib.requireSet(this.uid, setId);
         await this.lib.deleteSet(this.uid, setId);
         return { deleted: setId };
       default:
-        throw httpError(400, "unsupported_action", `Unknown delete action ${action.type}`);
+        throw httpError(400, "unsupported_action", `Unknown delete action ${action.type}. delete takes: ${DELETE_ACTIONS.join(", ")}`);
     }
   }
 
-  async validate(setId: string, args: { kind: QuestionKind; difficulty: Difficulty; output: unknown; senseIds?: string[] }) {
+  async validate(setId: string | undefined, args: { kind: QuestionKind; difficulty: Difficulty; output: unknown; senseIds?: string[] }) {
     return compactReport(assembleGenerated(await this.lib.setContent(this.uid, this.setId(setId)), { ...args, mode: "partial" }).report);
   }
+}
+
+/** A diagnostic whose message is a raw zod issue list, flattened to "path: reason". */
+function readable<T extends { message?: string }>(diagnostic: T): T {
+  return diagnostic.message?.trimStart().startsWith("[") ? { ...diagnostic, message: issueText(diagnostic.message) } : diagnostic;
 }
 
 /** The generation report without the bulk an Agent does not act on. */
 function compactReport(report: ReturnType<typeof assembleGenerated>["report"]) {
   return {
     status: report.status, validCount: report.validCount, failedCount: report.failedCount,
-    errors: report.errors.slice(0, 10), warnings: report.warnings.slice(0, 3),
+    errors: report.errors.slice(0, 10).map(readable), warnings: report.warnings.slice(0, 3).map(readable),
     ...(report.errors.length > 10 ? { moreErrors: report.errors.length - 10 } : {}),
     unusedSenseIds: report.unusedSenseIds,
   };
@@ -294,12 +327,13 @@ export async function handleAgentMcp(request: Request, tools: AgentTools): Promi
         return { isError: true, content: [{ type: "text" as const, text: JSON.stringify({ error: { code, message: issueText(reason, "Operation failed") } }) }] };
       }
     });
-  const action = z.object({ type: z.string() }).passthrough();
+  const writeAction = z.object({ type: z.enum(WRITE_ACTIONS) }).passthrough();
+  const deleteAction = z.object({ type: z.enum(DELETE_ACTIONS) }).passthrough();
   register("read", READ, { requests: z.array(readRequest).min(1).max(10) }, (args) => tools.read(args.requests), { readOnly: true });
   register("create_set", "Create an empty vocabulary set; returns set.id. Add content with write.", { name: z.string(), folderId: z.string().optional() }, (args) => tools.createSet(args.name, args.folderId));
-  register("write", WRITE, { setId: z.string().optional().describe("Required except for folder actions"), action }, (args) => tools.write(args.setId, args.action));
-  register("validate", VALIDATE, { setId: z.string(), kind, difficulty: difficulty.default(2), senseIds: z.array(z.string()).optional(), output: z.record(z.string(), z.unknown()) }, (args) => tools.validate(args.setId, args), { readOnly: true });
-  register("delete", DELETE, { setId: z.string().optional(), action }, (args) => tools.remove(args.setId, args.action), { destructive: true });
+  register("write", WRITE, { setId: z.string().optional().describe("Required except for folder actions"), action: writeAction }, (args) => tools.write(args.setId, args.action));
+  register("validate", VALIDATE, { setId: z.string().optional(), kind, difficulty: difficulty.default(2), senseIds: z.array(z.string()).optional(), output: z.record(z.string(), z.unknown()) }, (args) => tools.validate(args.setId, args), { readOnly: true });
+  register("delete", DELETE, { setId: z.string().optional().describe("Required except for delete_folder"), action: deleteAction }, (args) => tools.remove(args.setId, args.action), { destructive: true });
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true, maxRequestBodySize: 1_000_000 });
   await server.connect(transport);
   const response = await transport.handleRequest(request);

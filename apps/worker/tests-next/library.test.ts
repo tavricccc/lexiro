@@ -147,6 +147,14 @@ describe("sets and words", () => {
     expect(await lib.revision(uid)).toEqual(before);
   });
 
+  it("leaves the revision alone when a star names no word in the set", async () => {
+    const { uid, lib } = account();
+    const { set } = await setWithWord(lib, uid);
+    const before = await lib.revision(uid);
+    await lib.starWords(uid, set.id, ["word_missing"], true);
+    expect(await lib.revision(uid)).toEqual(before);
+  });
+
   it("refuses to delete words of a set that does not exist", async () => {
     const { uid, lib } = account();
     expect((await rejection(lib.deleteWords(uid, "set_missing", ["w"]))).code).toBe("set_not_found");
