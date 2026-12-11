@@ -225,15 +225,16 @@ export class Library {
     return folder;
   }
 
-  /** Removes a folder; its sets and subfolders move up to its parent. */
-  async deleteFolder(uid: string, id: string) {
+  /** Removes a folder; its sets and subfolders move up to its parent. False when there was no such folder. */
+  async deleteFolder(uid: string, id: string): Promise<boolean> {
     const parent = await this.db.prepare("SELECT parent_id FROM folders WHERE uid=? AND id=?").bind(uid, id).first<{ parent_id: string | null }>();
-    if (!parent) return;
+    if (!parent) return false;
     await this.commit(uid, 1, [
       this.db.prepare("UPDATE sets SET folder_id=? WHERE uid=? AND folder_id=?").bind(parent.parent_id, uid, id),
       this.db.prepare("UPDATE folders SET parent_id=? WHERE uid=? AND parent_id=?").bind(parent.parent_id, uid, id),
       this.db.prepare("DELETE FROM folders WHERE uid=? AND id=?").bind(uid, id),
     ]);
+    return true;
   }
 
   // ---- sets -------------------------------------------------------------
@@ -378,19 +379,23 @@ export class Library {
     return { words: [...written.values()], removedQuestionIds };
   }
 
-  async starWords(uid: string, setId: string, ids: string[], starred: boolean) {
+  /** Stars or unstars the named words of the set; returns the ids that were in it. */
+  async starWords(uid: string, setId: string, ids: string[], starred: boolean): Promise<{ marked: string[] }> {
+    const marked = (await this.selectIn<{ id: string }>("SELECT id FROM words WHERE uid=? AND set_id=? AND id IN", [uid, setId], ids)).map((row) => row.id);
+    if (!marked.length) return { marked };
     // Touching the set lets other devices see the change from the library index alone.
-    await this.commit(uid, ids.length, [
-      ...ids.map((id) => this.db.prepare("UPDATE words SET starred=? WHERE uid=? AND set_id=? AND id=?").bind(Number(starred), uid, setId, id)),
+    await this.commit(uid, marked.length, [
+      ...marked.map((id) => this.db.prepare("UPDATE words SET starred=? WHERE uid=? AND set_id=? AND id=?").bind(Number(starred), uid, setId, id)),
       this.db.prepare("UPDATE sets SET updated_at=? WHERE uid=? AND id=?").bind(this.now(), uid, setId),
     ]);
+    return { marked };
   }
 
   /** Reads only the words named, not the whole set. */
-  async deleteWords(uid: string, setId: string, ids: string[]): Promise<{ removedQuestionIds: string[] }> {
+  async deleteWords(uid: string, setId: string, ids: string[]): Promise<{ deleted: string[]; removedQuestionIds: string[] }> {
     await this.requireSet(uid, setId);
     const doomed = await this.selectIn<{ id: string; senses: string }>("SELECT id,senses FROM words WHERE uid=? AND set_id=? AND id IN", [uid, setId], ids);
-    if (!doomed.length) return { removedQuestionIds: [] };
+    if (!doomed.length) return { deleted: [], removedQuestionIds: [] };
     const senseIds = doomed.flatMap((word) => (JSON.parse(word.senses) as Sense[]).map((sense) => sense.id));
     const removedQuestionIds = await this.questionsUsing(uid, senseIds);
     await this.commit(uid, doomed.length + removedQuestionIds.length, [
@@ -398,7 +403,7 @@ export class Library {
       ...this.dropQuestions(uid, removedQuestionIds),
       this.recount(uid, setId, { words: { less: doomed.length }, questions: { less: removedQuestionIds.length } }),
     ]);
-    return { removedQuestionIds };
+    return { deleted: doomed.map((word) => word.id), removedQuestionIds };
   }
 
   /** Copies words into another set. Same spellings there gain the missing meanings. */

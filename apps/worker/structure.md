@@ -13,7 +13,7 @@ monorepo 的後端，只保留 Agent Worker。main push 動到本目錄時由 Gi
 | `src/agent/profile.ts`、`agent-migrations/0006_account_profiles.sql` | `account_profiles`：Firebase token 路徑的每個請求把 token 上的 email 與顯示名稱 upsert（只在內容改變或超過一天才寫入，失敗不影響請求），只給管理員畫面辨識帳號；`DELETE /account` 一併刪除 |
 | `src/agent/admin.ts`、`tests-next/admin.test.ts` | 管理員 API（含 email／名稱，以及 `GET /admin/search?q=` 依 email 或名稱片段找帳號）：`GET /admin/status`（任何登入者，回 `{admin}`）、`GET /admin/overview`（帳號數、今日活躍與寫入／讀取、占用容量、`agent_paused`、停用名單、當日最忙 50 個帳號）、`PUT`／`DELETE /admin/accounts/:uid/disabled`（停用／解除，uid 只接受英數字，不能停用自己）。除 status 外一律要 verified email 在 `ADMIN_EMAILS` secret，否則 403；帳號數以有同步過的 `cloud_accounts` 計 |
 | `src/agent/account.ts` | `DELETE /account`：要求 10 分鐘內登入過（Firebase `auth_time`），刪除該 uid 的教材、blobs、操作回條、分享連結、access link、App 登入 code，並撤銷所有 MCP grant；可重複執行；保留 `disabled_accounts` |
-| `src/agent/oauth.ts`、`mcp.ts`、`instructions.ts` | S256 PKCE 登入授權、5 個精簡工具（read／create_set／write／validate／delete），action.type 分派寫入；read 一次按需讀多種資料，完整 questionPrompt 獨立取得，寫入保留 senseId、partial／atomic 與寬鬆品質門檻 |
+| `src/agent/oauth.ts`、`mcp.ts`、`instructions.ts` | S256 PKCE 登入授權、5 個精簡工具（read／create_set／write／validate／delete），action.type（enum）分派寫入；查無 id 的星號／刪除回 404 或 `notFound`，不回假成功；read 一次按需讀多種資料，完整 questionPrompt 獨立取得，寫入保留 senseId、partial／atomic 與寬鬆品質門檻 |
 | `src/agent/query.ts` | D1 索引查詢、單字／題目搜尋、題型／難度篩選、範圍與游標分頁、巢狀欄位投影及精簡回條 |
 | `src/agent/edits.ts`、`resource-api.ts` | 單字／詞義／題目／子題 patch；單集 REST 路由及多資料 POST query，首次讀取只回摘要與操作指引 |
 | `src/agent/access.ts`、`operations.ts`、`types.ts` | per-user／per-set bearer URL、兩小時預設期限、hashed token、版本與 operation ID envelope、資料 scope |
@@ -32,6 +32,7 @@ monorepo 的後端，只保留 Agent Worker。main push 動到本目錄時由 Gi
 | `agent-migrations/0001_agent_access.sql`、`0002_rate_limits.sql` | Agent D1 schema：URL scope／到期／撤銷與一次性 OAuth 授權請求，以及未認證端點（`/authorize`、`/oauth/register`、`/app-auth/token`）以端點＋IP 固定 60 秒視窗的計數表 `agent_rate_limits`，過期列沿用 7 天 cutoff 由 Cron 清除；與教材 migrations 分開 |
 | `src/contract/` | 與前端 `packages/contract` 相同的 zod schema 與型別（教材、題目、學習紀錄）；prompt 的字數與題型上限也從這裡讀 |
 | `wrangler.agent-local.toml`、`tests-next/agent-local-entry.ts`、`agent-migrations/fixtures/local-agent.sql` | 僅本機 D1、合成帳號及資料 repository；不出現在正式入口 |
+| `tests-next/mcp.test.ts` | 透過真的 MCP JSON-RPC（tools/list、tools/call）測工具清單長度、action enum、改名／搬移單字集、查無 id 的回報與生成題錯誤訊息 |
 | `tests-next/agent-d1.test.ts`、`scripts/agent-smoke.mjs` | 真 D1 batch／CAS／分頁／帳號隔離、200 筆與資料夾、前端同步互通及 HTTP OAuth／URL 驗證 |
 | `tests-next/agent-rate-limit.test.ts`、`tests-next/app-auth.test.ts` | 未認證端點限流邊界與 429 回條；App auth code 的 PKCE、單次兌換、到期與清除行為 |
 | `tests-next/account-limits.test.ts` | 每日寫入與容量上限（含跨 UTC 日、豁免、超限時完全不寫入、刪除仍可）、guard 的限流／停用，以及刪除帳號（只刪自己、可重試、需近期登入） |
