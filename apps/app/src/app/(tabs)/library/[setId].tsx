@@ -341,7 +341,10 @@ function WordList({
       (word) =>
         !needle ||
         word.word.toLocaleLowerCase().includes(needle) ||
-        word.senses.some((sense) => sense.meaning.includes(needle)),
+        word.senses.some((sense) => sense.meaning.includes(needle)) ||
+        (word.relations ?? []).some(
+          (rel) => rel.word.toLocaleLowerCase().includes(needle) || rel.meaning.includes(needle),
+        ),
     );
   }, [content.words, query]);
 

@@ -27,7 +27,7 @@ export function legacySnapshot(content: SetContent): LegacySnapshot {
     starred: word.starred,
     updatedAt: word.updatedAt,
     senses: word.senses.map((sense) => ({
-      id: sense.id, pos: sense.pos, meaningZh: sense.meaning, examples: sense.examples, supplementary: sense.supplementary,
+      id: sense.id, pos: sense.pos, meaningZh: sense.meaning, examples: sense.examples.map((example) => example.en), supplementary: sense.supplementary,
       ...(sense.description ? { description: sense.description } : {}),
     })),
   }));

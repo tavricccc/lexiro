@@ -12,8 +12,8 @@ export function compareWords(a: string, b: string): number {
 
 const POS_ALIASES: Record<string, string> = {
   n: "n.", noun: "n.",
-  v: "v.", verb: "v.",
-  adj: "adj.", adjective: "adj.",
+  v: "v.", verb: "v.", vt: "v.", "vt.": "v.", vi: "v.", "vi.": "v.",
+  a: "adj.", "a.": "adj.", adj: "adj.", adjective: "adj.",
   adv: "adv.", adverb: "adv.",
   pron: "pron.", pronoun: "pron.",
   prep: "prep.", preposition: "prep.",
@@ -35,7 +35,7 @@ export function normalizePos(pos: string): string {
 }
 
 /** A new random identifier with a readable prefix, e.g. `set_k3j…`. */
-export function newId(prefix: "folder" | "set" | "word" | "sense" | "q" | "item"): string {
+export function newId(prefix: "folder" | "set" | "word" | "sense" | "rel" | "q" | "item"): string {
   const bytes = crypto.getRandomValues(new Uint8Array(12));
   let text = "";
   for (const byte of bytes) text += byte.toString(36).padStart(2, "0");
@@ -48,4 +48,17 @@ export function descriptionPoints(description: string | undefined): string[] {
     .split("\n")
     .map((line) => line.replace(/^\s*(?:[-*•·]|\d+[.)])\s*/, "").trim())
     .filter(Boolean);
+}
+
+export interface Example {
+  en: string;
+  zh?: string;
+}
+
+/** Normalizes a stored or legacy example (plain English string or `{en, zh?}`). */
+export function normalizeExample(value: string | Example): Example {
+  if (typeof value === "string") return { en: value };
+  const en = value.en.trim();
+  const zh = value.zh?.trim() || undefined;
+  return zh ? { en, zh } : { en };
 }

@@ -23,7 +23,8 @@ import { timing } from "@/components/ui/motion";
 import { SheetHeader } from "@/components/ui/sheet-header";
 import { SpeakButton } from "@/components/ui/speak-button";
 import { StarButton } from "@/components/ui/star-button";
-import { compareWords, type SetContent, type Word } from "@/core/contract";
+import { compareWords, RELATION_KINDS, type SetContent, type Word } from "@/core/contract";
+import { RELATION_BADGES } from "@/core/domain/labels";
 import { useSet } from "@/data/queries";
 import { haptics } from "@/lib/haptics";
 import { colors, latin, radius, space } from "@/lib/theme";
@@ -643,6 +644,9 @@ function CardFaces({
   });
   const original = word.senses.filter((sense) => !sense.supplementary);
   const extra = word.senses.filter((sense) => sense.supplementary);
+  const relationGroups = RELATION_KINDS
+    .map((kind) => ({ kind, items: (word.relations ?? []).filter((rel) => rel.kind === kind) }))
+    .filter((group) => group.items.length > 0);
 
   return (
     <>
@@ -670,6 +674,26 @@ function CardFaces({
               <Chip label="補充" tone="info" />
               {extra.map((sense) => (
                 <SenseBlock key={sense.id} sense={sense} />
+              ))}
+            </View>
+          ) : null}
+          {relationGroups.length ? (
+            <View style={styles.relGroupWrap}>
+              {relationGroups.map(({ kind, items }) => (
+                <View key={kind} style={styles.relRow}>
+                  <View style={styles.relBadge}>
+                    <Text style={styles.relBadgeText}>{RELATION_BADGES[kind]}</Text>
+                  </View>
+                  <View style={styles.relItems}>
+                    {items.map((rel) => (
+                      <Text key={rel.id} style={styles.relLine}>
+                        <Text style={styles.relWord}>{rel.word}</Text>
+                        {rel.pos ? <Text style={styles.relPos}> {rel.pos}</Text> : null}
+                        <Text style={styles.relMeaning}> {rel.meaning}</Text>
+                      </Text>
+                    ))}
+                  </View>
+                </View>
               ))}
             </View>
           ) : null}
@@ -831,6 +855,37 @@ const styles = StyleSheet.create({
   },
   backScroll: { flex: 1, alignSelf: "stretch" },
   extraGroup: { gap: 10, alignItems: "flex-start" },
+  relGroupWrap: {
+    gap: 10,
+    paddingTop: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.line,
+  },
+  relRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
+  },
+  relBadge: {
+    width: 20,
+    height: 20,
+    borderRadius: 5,
+    borderCurve: "continuous",
+    backgroundColor: colors.accentSoft,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 2,
+  },
+  relBadgeText: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: colors.accentInk,
+  },
+  relItems: { flex: 1, gap: 4 },
+  relLine: { fontSize: 15, lineHeight: 21, color: colors.ink },
+  relWord: { ...latin.semibold, color: colors.ink },
+  relPos: { ...latin.medium, fontSize: 13, color: colors.inkMuted },
+  relMeaning: { color: colors.inkMuted },
   nav: {
     flexDirection: "row",
     justifyContent: "center",

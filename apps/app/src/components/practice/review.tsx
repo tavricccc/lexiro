@@ -11,7 +11,7 @@ import { PressableScale } from "@/components/ui/pressable-scale";
 import { Segmented } from "@/components/ui/segmented";
 import { SpeakButton } from "@/components/ui/speak-button";
 import { StarButton } from "@/components/ui/star-button";
-import { descriptionPoints, normalizeWord, type PracticeTask } from "@/core/contract";
+import { descriptionPoints, normalizeExample, normalizeWord, type PracticeTask } from "@/core/contract";
 import { isCustomStep, isRight, rightAnswerText, type Choice, type CustomStep } from "@/core/domain/custom";
 import { TASK_LABELS } from "@/core/domain/labels";
 import { isMarked, promptWord, wordIndex, type SetWord } from "@/core/domain/marks";
@@ -135,15 +135,19 @@ export function ExplanationBlock({
 }) {
   const reasons = reasonsFor(step, chosen);
   const wordTask = item.kind === "meaning" || item.kind === "reverse";
-  const example = wordTask ? item.sense.examples[0] : undefined;
+  const rawExample = wordTask ? item.sense.examples[0] : undefined;
+  const example = rawExample ? normalizeExample(rawExample) : undefined;
   const notes = wordTask ? descriptionPoints(item.sense.description) : [];
 
   return (
     <View style={styles.expBlock}>
       {example ? (
         <View style={styles.expExample}>
-          <Text style={styles.expExampleText}>{example}</Text>
-          <SpeakButton text={example} compact size={15} />
+          <View style={styles.expExampleTexts}>
+            <Text style={styles.expExampleText}>{example.en}</Text>
+            {example.zh ? <Text style={styles.expExampleZh}>{example.zh}</Text> : null}
+          </View>
+          <SpeakButton text={example.en} compact size={15} />
         </View>
       ) : null}
       {notes.length > 0 ? <DescriptionPoints points={notes} /> : null}
@@ -414,7 +418,9 @@ const styles = StyleSheet.create({
     paddingRight: 6,
     paddingVertical: 8,
   },
-  expExampleText: { ...latin.medium, fontSize: 14, lineHeight: 20, color: colors.ink, flex: 1 },
+  expExampleTexts: { flex: 1, gap: 2 },
+  expExampleText: { ...latin.medium, fontSize: 14, lineHeight: 20, color: colors.ink },
+  expExampleZh: { fontSize: 13, lineHeight: 19, color: colors.inkMuted },
   expText: { ...type.body, color: colors.inkMuted },
   reasonsList: { gap: 6 },
   reasonLine: { ...type.body },

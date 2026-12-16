@@ -21,6 +21,7 @@ monorepo 的後端，只保留 Agent Worker。main push 動到本目錄時由 Gi
 | `src/library/{api,repository}.ts` | 登入後的教材 REST API 與 D1 repository（MCP 共用）：單一資源寫入、`accounts.revision`（教材）與 `accounts.progress`（作答、練習紀錄、目標、偏好）兩個計數器，寫入回應帶 `Lexiro-Revision(-Before)` 或 `Lexiro-Progress(-Before)`；作答批次以 upsert 一次交易累加、回條最後寫入確保只套用一次；練習紀錄 `/rounds` 每帳號保留最新 200 輪 |
 | `library-migrations/0008_relational_library.sql`、`0009_convert_records.sql` | 教材改為關聯式資料表（accounts／folders／sets／words／questions／learning_*／receipts／shares）並一次轉換舊 record 資料 |
 | `library-migrations/0010_progress_and_rounds.sql` | `accounts.progress` 計數器、標星單字的 partial index（`/starred` 只讀標星列）與練習紀錄 `rounds` 表（`summary` 給列表、`body` 存題目與作答） |
+| `library-migrations/0011_word_relations.sql` | `words.relations` JSON 欄位，存主單字底下的課本分類關聯詞（片語、衍生字、同義字、反義字） |
 | `library-migrations/0001_library.sql` | 專用 CLOUD_DB schema v1：帳號版本、教材、來源索引、學習／偏好 blobs、操作回條；不遷移 Firestore |
 | `library-migrations/0002_drop_learning_blobs.sql`、`0003_set_shares.sql` | 刪除學習進度／統計 blobs，blob 只留 preferences 與跨裝置 practice；單字集分享連結表（每集一條，撤銷即刪） |
 | `library-migrations/0004_cloud_operations_created_index.sql` | `cloud_operations.created_at` 索引，供 Cron 清除 30 天前操作回條 |
@@ -58,5 +59,5 @@ Agent Worker 只驗證 Firebase 身分並讀寫 D1，不呼叫模型 API。前�
 | 資料 | 版本 | Migration |
 | --- | --- | --- |
 | Agent 存取 | 3 | `0001_agent_access.sql` 建立 URL scope／到期／撤銷與 OAuth 授權請求；`0002_rate_limits.sql` 新增未認證端點固定視窗計數；`0003_app_auth_codes.sql` 新增一次性 App 登入 code，只存 hash／challenge 並於兌換時刪除 |
-| 教材 D1 | 10 | `0001_library.sql` 建立帳號版本、教材、來源索引、blobs 與操作回條；`0002_drop_learning_blobs.sql` 移除學習進度／統計 blobs；`0003_set_shares.sql` 新增單字集分享連結；`0004_cloud_operations_created_index.sql` 為操作回條建立時間加索引，Cron 保留 30 天；`0008`／`0009` 改為關聯式表並轉換；`0010_progress_and_rounds.sql` 新增 progress 計數器、標星 partial index 與練習紀錄 |
+| 教材 D1 | 11 | `0001_library.sql` 建立帳號版本、教材、來源索引、blobs 與操作回條；`0002_drop_learning_blobs.sql` 移除學習進度／統計 blobs；`0003_set_shares.sql` 新增單字集分享連結；`0004_cloud_operations_created_index.sql` 為操作回條建立時間加索引，Cron 保留 30 天；`0008`／`0009` 改為關聯式表並轉換；`0010_progress_and_rounds.sql` 新增 progress 計數器、標星 partial index 與練習紀錄；`0011_word_relations.sql` 新增 `words.relations` |
 | Durable Object | 1 | `game-room-v1` SQLite migration；房間狀態與目前題目由 alarm 推進，重連直接回到目前題目 |

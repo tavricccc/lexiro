@@ -15,7 +15,7 @@ const question: CustomQuestion = {
 };
 const content: SetContent = {
   set: { id: "set", name: "S", folderId: null, hue: "mint", icon: "books", order: null, createdAt: "", updatedAt: "", wordCount: 1, questionCount: 1 },
-  words: [{ id: "w1", setId: "set", word: "leave", starred: false, updatedAt: "", senses: [{ id: "s1", pos: "v.", meaning: "離開", examples: [], description: undefined, supplementary: false }] }],
+  words: [{ id: "w1", setId: "set", word: "leave", starred: false, updatedAt: "", senses: [{ id: "s1", pos: "v.", meaning: "離開", examples: [], description: undefined, supplementary: false }], relations: [] }],
   questions: [question],
 };
 

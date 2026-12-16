@@ -6,6 +6,7 @@ import {
   newId,
   newShareCode,
   nextLevel,
+  normalizeExample,
   normalizeWord,
   prefsInput,
   questionSenseIds,
@@ -13,6 +14,7 @@ import {
   ROUND_SIZE_LIMIT,
   roundInput,
   type AnswerBatch,
+  type Example,
   type Familiarity,
   type CheckedQuestion,
   type DailyGoal,
@@ -22,6 +24,8 @@ import {
   type Learning,
   type Prefs,
   type Question,
+  type Relation,
+  type RelationKind,
   type RoundPage,
   type RoundRecord,
   type RoundSummary,
@@ -51,15 +55,28 @@ interface SetRow {
   id: string; folder_id: string | null; name: string; hue: string; icon: string; ord: number | null;
   word_count: number; question_count: number; created_at: string; updated_at: string;
 }
-interface WordRow { id: string; set_id: string; word: string; starred: number; senses: string; updated_at: string }
+interface WordRow { id: string; set_id: string; word: string; starred: number; senses: string; relations?: string; updated_at: string }
 interface QuestionRow { id: string; set_id: string; kind: string; difficulty: number; body: string; created_at: string; updated_at: string }
 
 const setValue = (row: SetRow): SetSummary => ({
   id: row.id, name: row.name, folderId: row.folder_id, hue: row.hue as WordSet["hue"], icon: row.icon as WordSet["icon"],
   order: row.ord, createdAt: row.created_at, updatedAt: row.updated_at, wordCount: row.word_count, questionCount: row.question_count,
 });
+type StoredSense = Omit<Sense, "examples"> & { examples?: (string | Example)[] };
+type StoredRelation = Omit<Relation, "examples"> & { examples?: (string | Example)[] };
+const parseSenses = (raw: string): Sense[] =>
+  (JSON.parse(raw) as StoredSense[]).map((sense) => ({
+    ...sense,
+    examples: (sense.examples ?? []).map(normalizeExample),
+  }));
+const parseRelations = (raw: string | undefined): Relation[] =>
+  (JSON.parse(raw || "[]") as StoredRelation[]).map((rel) => ({
+    ...rel,
+    examples: (rel.examples ?? []).map(normalizeExample),
+  }));
 const wordValue = (row: WordRow): Word => ({
-  id: row.id, setId: row.set_id, word: row.word, starred: row.starred === 1, senses: JSON.parse(row.senses), updatedAt: row.updated_at,
+  id: row.id, setId: row.set_id, word: row.word, starred: row.starred === 1,
+  senses: parseSenses(row.senses), relations: parseRelations(row.relations), updatedAt: row.updated_at,
 });
 const questionValue = (row: QuestionRow): Question => ({
   ...JSON.parse(row.body), id: row.id, setId: row.set_id, kind: row.kind, difficulty: row.difficulty,
@@ -180,7 +197,7 @@ export class Library {
 
   /** Every starred word across the library, for the starred list and its count. */
   async starred(uid: string): Promise<{ words: Word[] }> {
-    const { results } = await this.db.prepare("SELECT id,set_id,word,starred,senses,updated_at FROM words WHERE uid=? AND starred=1").bind(uid).all();
+    const { results } = await this.db.prepare("SELECT id,set_id,word,starred,senses,relations,updated_at FROM words WHERE uid=? AND starred=1").bind(uid).all();
     return { words: (results as unknown as WordRow[]).map(wordValue).sort((a, b) => compareWords(a.word, b.word)) };
   }
 
@@ -197,7 +214,7 @@ export class Library {
   async setContent(uid: string, setId: string): Promise<SetContent> {
     const [set, words, questions] = await this.db.batch([
       this.db.prepare("SELECT * FROM sets WHERE uid=? AND id=?").bind(uid, setId),
-      this.db.prepare("SELECT id,set_id,word,starred,senses,updated_at FROM words WHERE uid=? AND set_id=?").bind(uid, setId),
+      this.db.prepare("SELECT id,set_id,word,starred,senses,relations,updated_at FROM words WHERE uid=? AND set_id=?").bind(uid, setId),
       this.db.prepare("SELECT id,set_id,kind,difficulty,body,created_at,updated_at FROM questions WHERE uid=? AND set_id=? ORDER BY created_at,id").bind(uid, setId),
     ]);
     const row = set.results[0] as SetRow | undefined;
@@ -288,7 +305,7 @@ export class Library {
   private async setWords(uid: string, setId: string): Promise<{ set: SetSummary; words: Word[] }> {
     const [set, words] = await this.db.batch([
       this.db.prepare("SELECT * FROM sets WHERE uid=? AND id=?").bind(uid, setId),
-      this.db.prepare("SELECT id,set_id,word,starred,senses,updated_at FROM words WHERE uid=? AND set_id=?").bind(uid, setId),
+      this.db.prepare("SELECT id,set_id,word,starred,senses,relations,updated_at FROM words WHERE uid=? AND set_id=?").bind(uid, setId),
     ]);
     const row = set.results[0] as SetRow | undefined;
     if (!row) throw httpError(404, "set_not_found", `Set ${setId} does not exist`);
@@ -347,18 +364,27 @@ export class Library {
       const clash = byNorm.get(norm);
       if (clash && previous && clash.id !== previous.id) throw httpError(409, "duplicate_word", `"${input.word}" is already in this set`);
       const senses: Sense[] = input.senses.map((sense) => ({ ...sense, id: sense.id ?? newId("sense") }));
+      const relations: Relation[] = input.relations.map((rel) => ({ ...rel, id: rel.id ?? newId("rel") }));
       if (previous && !input.id) {
-        // Same spelling, no id: add the meanings it does not have yet.
+        // Same spelling, no id: add the meanings and relations it does not have yet.
         const known = new Set(previous.senses.map((sense) => `${sense.pos}|${sense.meaning}`));
         senses.unshift(...previous.senses);
         for (let index = senses.length - 1; index >= previous.senses.length; index--)
           if (known.has(`${senses[index].pos}|${senses[index].meaning}`)) senses.splice(index, 1);
+        const knownRel = new Set(previous.relations.map((rel) => `${rel.kind}|${normalizeWord(rel.word)}|${rel.meaning}`));
+        relations.unshift(...previous.relations);
+        for (let index = relations.length - 1; index >= previous.relations.length; index--)
+          if (knownRel.has(`${relations[index].kind}|${normalizeWord(relations[index].word)}|${relations[index].meaning}`)) relations.splice(index, 1);
       } else if (previous) {
-        const kept = new Set(senses.map((sense) => sense.id));
-        removedSenses.push(...previous.senses.filter((sense) => !kept.has(sense.id)).map((sense) => sense.id));
+        const kept = new Set([...senses.map((sense) => sense.id), ...relations.map((rel) => rel.id)]);
+        removedSenses.push(
+          ...previous.senses.filter((sense) => !kept.has(sense.id)).map((sense) => sense.id),
+          ...previous.relations.filter((rel) => !kept.has(rel.id)).map((rel) => rel.id),
+        );
       }
-      if (new Set(senses.map((sense) => sense.id)).size !== senses.length) throw httpError(400, "duplicate_sense", `"${input.word}" repeats a sense id`);
-      const word: Word = { id: previous?.id ?? input.id ?? newId("word"), setId, word: input.word, starred: input.starred, senses, updatedAt: now };
+      const allIds = [...senses.map((sense) => sense.id), ...relations.map((rel) => rel.id)];
+      if (new Set(allIds).size !== allIds.length) throw httpError(400, "duplicate_sense", `"${input.word}" repeats a sense or relation id`);
+      const word: Word = { id: previous?.id ?? input.id ?? newId("word"), setId, word: input.word, starred: input.starred, senses, relations, updatedAt: now };
       if (previous && previous.word !== word.word) byNorm.delete(normalizeWord(previous.word));
       byId.set(word.id, word);
       byNorm.set(norm, word);
@@ -369,13 +395,79 @@ export class Library {
     await this.commit(uid, written.size + removedQuestionIds.length, [
       ...[...written.values()].map((word) =>
         this.db.prepare(
-          "INSERT INTO words(uid,id,set_id,word,norm,starred,senses,updated_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(uid,id) DO UPDATE SET word=excluded.word,norm=excluded.norm,starred=excluded.starred,senses=excluded.senses,updated_at=excluded.updated_at",
-        ).bind(uid, word.id, setId, word.word, normalizeWord(word.word), Number(word.starred), JSON.stringify(word.senses), now),
+          "INSERT INTO words(uid,id,set_id,word,norm,starred,senses,relations,updated_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(uid,id) DO UPDATE SET word=excluded.word,norm=excluded.norm,starred=excluded.starred,senses=excluded.senses,relations=excluded.relations,updated_at=excluded.updated_at",
+        ).bind(uid, word.id, setId, word.word, normalizeWord(word.word), Number(word.starred), JSON.stringify(word.senses), JSON.stringify(word.relations), now),
       ),
       ...this.dropQuestions(uid, removedQuestionIds),
       this.recount(uid, setId, { words: byId.size, questions: { less: removedQuestionIds.length } }),
     ]);
     return { words: [...written.values()], removedQuestionIds };
+  }
+
+  /**
+   * Folds standalone words into a target headword's `relations`, keeping their
+   * sense IDs so existing questions and learning progress stay intact.
+   */
+  async mergeWords(
+    uid: string,
+    setId: string,
+    merges: { targetWordId: string; items: { wordId: string; kind: RelationKind; note?: string }[] }[],
+  ): Promise<{ words: Word[]; mergedCount: number }> {
+    const content = await this.setWords(uid, setId);
+    const byId = new Map(content.words.map((word) => [word.id, word]));
+    const targetIds = new Set(merges.map((entry) => entry.targetWordId));
+    const removed = new Set<string>();
+    const updated = new Map<string, Word>();
+    const rebind: { fromWordId: string; toWordId: string }[] = [];
+    const now = this.now();
+
+    for (const merge of merges) {
+      const target = updated.get(merge.targetWordId) ?? byId.get(merge.targetWordId);
+      if (!target) throw httpError(404, "word_not_found", `Target word ${merge.targetWordId} is not in this set`);
+      const nextRelations = [...target.relations];
+      const usedIds = new Set([...target.senses.map((s) => s.id), ...nextRelations.map((r) => r.id)]);
+      for (const item of merge.items) {
+        if (targetIds.has(item.wordId)) throw httpError(400, "invalid_merge", `Word ${item.wordId} cannot be both merge source and target`);
+        if (removed.has(item.wordId)) throw httpError(400, "duplicate_merge", `Word ${item.wordId} is merged more than once`);
+        const source = byId.get(item.wordId);
+        if (!source) throw httpError(404, "word_not_found", `Source word ${item.wordId} is not in this set`);
+        for (const sense of source.senses) {
+          const relId = usedIds.has(sense.id) ? newId("rel") : sense.id;
+          usedIds.add(relId);
+          nextRelations.push({
+            id: relId,
+            kind: item.kind,
+            word: source.word,
+            pos: sense.pos,
+            meaning: sense.meaning,
+            ...(item.note || sense.description ? { note: (item.note ?? sense.description)?.slice(0, 500) } : {}),
+            examples: sense.examples.slice(0, 10),
+          });
+        }
+        for (const rel of source.relations) {
+          const relId = usedIds.has(rel.id) ? newId("rel") : rel.id;
+          usedIds.add(relId);
+          nextRelations.push({ ...rel, id: relId });
+        }
+        removed.add(source.id);
+        rebind.push({ fromWordId: source.id, toWordId: target.id });
+      }
+      if (nextRelations.length > 40) throw httpError(400, "relation_limit", `"${target.word}" exceeds the 40-relation limit`);
+      updated.set(target.id, { ...target, relations: nextRelations, updatedAt: now });
+    }
+
+    if (!removed.size) return { words: [...updated.values()], mergedCount: 0 };
+    await this.commit(uid, updated.size + removed.size, [
+      ...[...updated.values()].map((word) =>
+        this.db.prepare("UPDATE words SET relations=?, updated_at=? WHERE uid=? AND id=?").bind(JSON.stringify(word.relations), now, uid, word.id),
+      ),
+      ...rebind.map(({ fromWordId, toWordId }) =>
+        this.db.prepare("UPDATE learning_senses SET word_id=? WHERE uid=? AND word_id=?").bind(toWordId, uid, fromWordId),
+      ),
+      ...[...removed].map((id) => this.db.prepare("DELETE FROM words WHERE uid=? AND id=?").bind(uid, id)),
+      this.recount(uid, setId, { words: byId.size - removed.size }),
+    ]);
+    return { words: [...updated.values()], mergedCount: removed.size };
   }
 
   async starWords(uid: string, setId: string, ids: string[], starred: boolean) {
@@ -389,9 +481,12 @@ export class Library {
   /** Reads only the words named, not the whole set. */
   async deleteWords(uid: string, setId: string, ids: string[]): Promise<{ removedQuestionIds: string[] }> {
     await this.requireSet(uid, setId);
-    const doomed = await this.selectIn<{ id: string; senses: string }>("SELECT id,senses FROM words WHERE uid=? AND set_id=? AND id IN", [uid, setId], ids);
+    const doomed = await this.selectIn<{ id: string; senses: string; relations?: string }>("SELECT id,senses,relations FROM words WHERE uid=? AND set_id=? AND id IN", [uid, setId], ids);
     if (!doomed.length) return { removedQuestionIds: [] };
-    const senseIds = doomed.flatMap((word) => (JSON.parse(word.senses) as Sense[]).map((sense) => sense.id));
+    const senseIds = doomed.flatMap((word) => [
+      ...parseSenses(word.senses).map((sense) => sense.id),
+      ...parseRelations(word.relations).map((rel) => rel.id),
+    ]);
     const removedQuestionIds = await this.questionsUsing(uid, senseIds);
     await this.commit(uid, doomed.length + removedQuestionIds.length, [
       ...doomed.map((word) => this.db.prepare("DELETE FROM words WHERE uid=? AND id=?").bind(uid, word.id)),
@@ -409,6 +504,7 @@ export class Library {
     return this.putWords(uid, toSetId, words.map((word) => ({
       word: word.word, starred: word.starred,
       senses: word.senses.map(({ id: _id, ...sense }) => sense),
+      relations: word.relations.map(({ id: _id, ...rel }) => rel),
     })));
   }
 
@@ -420,7 +516,10 @@ export class Library {
    */
   async putQuestions(uid: string, setId: string, values: unknown[], mode: "atomic" | "partial" = "partial"): Promise<QuestionReport> {
     const content = await this.setContent(uid, setId);
-    const senses = new Map(content.words.flatMap((word) => word.senses.map((sense) => [sense.id, word.word] as const)));
+    const senses = new Map(content.words.flatMap((word) => [
+      ...word.senses.map((sense) => [sense.id, word.word] as const),
+      ...word.relations.map((rel) => [rel.id, rel.word] as const),
+    ]));
     const existing = new Map(content.questions.map((question) => [question.id, question]));
     const report: QuestionReport = { saved: [], failed: [], warnings: [] };
     const valid: CheckedQuestion[] = [];
@@ -621,13 +720,21 @@ export class Library {
     const senseIds = new Map<string, string>();
     for (let at = 0; at < content.words.length; at += 200) {
       const batch = content.words.slice(at, at + 200);
-      const saved = await this.putWords(uid, setId, batch.map((word) => ({ word: word.word, starred: word.starred, senses: word.senses.map(({ id: _id, ...sense }) => sense) })));
+      const saved = await this.putWords(uid, setId, batch.map((word) => ({
+        word: word.word, starred: word.starred,
+        senses: word.senses.map(({ id: _id, ...sense }) => sense),
+        relations: (word.relations ?? []).map(({ id: _id, ...rel }) => rel),
+      })));
       const byNorm = new Map(saved.words.map((word) => [normalizeWord(word.word), word]));
       for (const old of batch) {
         const now = byNorm.get(normalizeWord(old.word));
         for (const sense of old.senses) {
           const match = now?.senses.find((s) => s.pos === sense.pos && s.meaning === sense.meaning);
           if (match) senseIds.set(sense.id, match.id);
+        }
+        for (const rel of old.relations ?? []) {
+          const match = now?.relations.find((r) => r.kind === rel.kind && normalizeWord(r.word) === normalizeWord(rel.word) && r.meaning === rel.meaning);
+          if (match) senseIds.set(rel.id, match.id);
         }
       }
       words += saved.words.length;

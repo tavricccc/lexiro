@@ -1,7 +1,7 @@
 // Synced from the lexiro web repo by scripts/sync-core.mjs; edit there, not here.
 import { z } from "zod";
 import { QUESTION_KINDS } from "./formats";
-import { normalizePos } from "./words";
+import { normalizePos, type Example } from "./words";
 
 const id = z.string().trim().min(1).max(80);
 const text = (max: number) => z.string().trim().min(1).max(max);
@@ -43,6 +43,45 @@ export interface SetSummary extends WordSet {
   questionCount: number;
 }
 
+export const exampleInput = z.union([
+  text(500).transform((en): Example => ({ en })),
+  z.strictObject({
+    en: text(500),
+    zh: optionalText(500),
+  }).transform(({ en, zh }): Example => (zh ? { en, zh } : { en })),
+]);
+export type ExampleInput = z.input<typeof exampleInput>;
+
+export const RELATION_KINDS = ["phrase", "derivative", "synonym", "antonym"] as const;
+export type RelationKind = (typeof RELATION_KINDS)[number];
+
+export const relationInput = z.strictObject({
+  id: id.optional(),
+  kind: z.enum(RELATION_KINDS),
+  word: text(200),
+  pos: z.string().trim().optional().transform((value, context) => {
+    if (!value) return undefined;
+    const pos = normalizePos(value);
+    if (!pos) context.addIssue({ code: "custom", message: `Unknown part of speech "${value}"` });
+    return pos;
+  }),
+  /** The Chinese meaning: short, shown as an answer option when practised. */
+  meaning: text(200),
+  /** Optional short note, e.g. "= have pity on sb". */
+  note: optionalText(500),
+  examples: z.array(exampleInput).max(10).default([]),
+});
+export type RelationInput = z.input<typeof relationInput>;
+export interface Relation {
+  id: string;
+  kind: RelationKind;
+  word: string;
+  pos?: string;
+  meaning: string;
+  note?: string;
+  examples: Example[];
+}
+
 export const senseInput = z.strictObject({
   id: id.optional(),
   pos: z.string().transform((value, context) => {
@@ -52,7 +91,7 @@ export const senseInput = z.strictObject({
   }),
   /** The Chinese meaning: short, it is shown as an answer option. */
   meaning: text(200),
-  examples: z.array(text(500)).max(20).default([]),
+  examples: z.array(exampleInput).max(20).default([]),
   /** Usage notes, one point per line. */
   description: optionalText(2000),
   /** Added later as an extra meaning, not from the word's original source. */
@@ -66,6 +105,7 @@ export const wordInput = z.strictObject({
   word: text(200),
   starred: z.boolean().default(false),
   senses: z.array(senseInput).min(1).max(20),
+  relations: z.array(relationInput).max(40).default([]),
 });
 export type WordInput = z.input<typeof wordInput>;
 export interface Word {
@@ -74,6 +114,7 @@ export interface Word {
   word: string;
   starred: boolean;
   senses: Sense[];
+  relations: Relation[];
   updatedAt: string;
 }
 

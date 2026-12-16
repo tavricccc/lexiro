@@ -8,8 +8,8 @@ import { DescriptionPoints } from "@/components/ui/description-points";
 import { Chip, EmptyState, Loaded, Panel, Screen } from "@/components/ui/layout";
 import { barButton, SheetHeader } from "@/components/ui/sheet-header";
 import { SpeakButton } from "@/components/ui/speak-button";
-import type { SetContent } from "@/core/contract";
-import { FAMILIARITY_LABELS } from "@/core/domain/labels";
+import { normalizeExample, RELATION_KINDS, type Relation, type SetContent } from "@/core/contract";
+import { FAMILIARITY_LABELS, RELATION_BADGES, RELATION_LABELS } from "@/core/domain/labels";
 import { errorMessage } from "@/data/api";
 import { useLearning } from "@/data/learning";
 import { deleteWords, starWords } from "@/data/library";
@@ -51,11 +51,18 @@ function WordSheetBody({ content, wordId }: { content: SetContent; wordId: strin
     );
   }
 
+  const wordSenseIds = new Set([
+    ...word.senses.map((sense) => sense.id),
+    ...(word.relations ?? []).map((rel) => rel.id),
+  ]);
   const relatedQuestions = content.questions.filter((question) =>
     ("items" in question ? question.items.map((item) => item.senseId) : [question.senseId]).some(
-      (id) => word.senses.some((sense) => sense.id === id),
+      (id) => wordSenseIds.has(id),
     ),
   ).length;
+  const relationGroups = RELATION_KINDS
+    .map((kind) => ({ kind, items: (word.relations ?? []).filter((rel) => rel.kind === kind) }))
+    .filter((group) => group.items.length > 0);
 
   const confirmDelete = () => {
     haptics.warning();
@@ -123,17 +130,73 @@ function WordSheetBody({ content, wordId }: { content: SetContent; wordId: strin
               <DescriptionPoints description={sense.description} />
               {sense.examples.length > 0 ? (
                 <View style={styles.examples}>
-                  {sense.examples.map((example, index) => (
-                    <View key={index} style={styles.exampleBox}>
-                      <Text style={styles.exampleText}>{example}</Text>
-                      <SpeakButton text={example} compact size={16} />
-                    </View>
-                  ))}
+                  {sense.examples.map((raw, index) => {
+                    const example = normalizeExample(raw);
+                    return (
+                      <View key={index} style={styles.exampleBox}>
+                        <View style={styles.exampleTexts}>
+                          <Text style={styles.exampleText}>{example.en}</Text>
+                          {example.zh ? <Text style={styles.exampleZh}>{example.zh}</Text> : null}
+                        </View>
+                        <SpeakButton text={example.en} compact size={16} />
+                      </View>
+                    );
+                  })}
                 </View>
               ) : null}
             </Panel>
           );
         })}
+
+        {relationGroups.map(({ kind, items }) => (
+          <Panel key={kind}>
+            <View style={styles.relHeader}>
+              <View style={styles.relBadge}>
+                <Text style={styles.relBadgeText}>{RELATION_BADGES[kind]}</Text>
+              </View>
+              <Text style={styles.relTitle}>{RELATION_LABELS[kind]}</Text>
+            </View>
+            {items.map((rel: Relation, index) => {
+              const progress = learning.senses[rel.id];
+              return (
+                <View key={rel.id} style={[styles.relItem, index > 0 && styles.relDivider]}>
+                  <View style={styles.relRow}>
+                    <View style={styles.relBody}>
+                      <Text style={styles.relLine}>
+                        <Text style={styles.relWord}>{rel.word}</Text>
+                        {rel.pos ? <Text style={styles.relPos}> {rel.pos}</Text> : null}
+                        <Text style={styles.relMeaning}> {rel.meaning}</Text>
+                      </Text>
+                      {rel.note ? <Text style={styles.relNote}>{rel.note}</Text> : null}
+                      {progress ? (
+                        <Text style={styles.familiarity}>
+                          {FAMILIARITY_LABELS[progress.level]} · 答對 {progress.correct}/{progress.answered}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <SpeakButton text={rel.word} compact size={16} />
+                  </View>
+                  {rel.examples.length > 0 ? (
+                    <View style={styles.examples}>
+                      {rel.examples.map((raw, exIndex) => {
+                        const example = normalizeExample(raw);
+                        return (
+                          <View key={exIndex} style={styles.exampleBox}>
+                            <View style={styles.exampleTexts}>
+                              <Text style={styles.exampleText}>{example.en}</Text>
+                              {example.zh ? <Text style={styles.exampleZh}>{example.zh}</Text> : null}
+                            </View>
+                            <SpeakButton text={example.en} compact size={15} />
+                          </View>
+                        );
+                      })}
+                    </View>
+                  ) : null}
+                </View>
+              );
+            })}
+          </Panel>
+        ))}
       </Screen>
 
       <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 16) }]}>
@@ -196,12 +259,86 @@ const styles = StyleSheet.create({
     paddingRight: 6,
     paddingVertical: 8,
   },
+  exampleTexts: {
+    flex: 1,
+    gap: 2,
+  },
   exampleText: {
     ...latin.medium,
     fontSize: 14,
     lineHeight: 21,
     color: colors.ink,
+  },
+  exampleZh: {
+    fontSize: 13,
+    lineHeight: 19,
+    color: colors.inkMuted,
+  },
+  relHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  relBadge: {
+    width: 24,
+    height: 24,
+    borderRadius: 6,
+    borderCurve: "continuous",
+    backgroundColor: colors.accentSoft,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  relBadgeText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: colors.accentInk,
+  },
+  relTitle: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: colors.inkMuted,
+  },
+  relItem: {
+    gap: 6,
+    paddingTop: 6,
+  },
+  relDivider: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.line,
+    paddingTop: 10,
+  },
+  relRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
+  },
+  relBody: {
     flex: 1,
+    gap: 2,
+  },
+  relLine: {
+    fontSize: 15,
+    lineHeight: 22,
+    color: colors.ink,
+  },
+  relWord: {
+    ...latin.semibold,
+    fontSize: 16,
+    color: colors.ink,
+  },
+  relPos: {
+    ...latin.medium,
+    fontSize: 13,
+    color: colors.inkMuted,
+  },
+  relMeaning: {
+    fontSize: 15,
+    color: colors.ink,
+  },
+  relNote: {
+    fontSize: 13,
+    lineHeight: 19,
+    color: colors.inkMuted,
   },
   footer: {
     position: "absolute",

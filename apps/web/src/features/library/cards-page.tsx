@@ -3,11 +3,12 @@ import { useParams } from "react-router";
 import { animate, motion, useMotionValue, useReducedMotion, useTransform, type MotionValue } from "motion/react";
 import { ArrowsClockwise, CaretLeft, CaretRight, Shuffle, Star, X } from "@phosphor-icons/react";
 import { toast } from "sonner";
-import { compareWords, descriptionPoints, type SetContent, type Word } from "@lexiro/contract";
+import { compareWords, descriptionPoints, RELATION_KINDS, type SetContent, type Word } from "@lexiro/contract";
 import { AppLink, Button, Chip, EmptyState, HeaderButton, cn } from "design-kit";
 import { errorMessage } from "@/data/api";
 import { starWords } from "@/data/library";
 import { useSet } from "@/data/queries";
+import { RELATION_BADGES } from "@/domain/labels";
 import { useLeave } from "@/ui/leave";
 import { Loaded } from "@/ui/page";
 import { useScreen } from "@/ui/screen";
@@ -745,6 +746,9 @@ function CardFaces({
 
   const original = word.senses.filter((sense) => !sense.supplementary);
   const extra = word.senses.filter((sense) => sense.supplementary);
+  const relationGroups = RELATION_KINDS
+    .map((kind) => ({ kind, items: (word.relations ?? []).filter((rel) => rel.kind === kind) }))
+    .filter((group) => group.items.length > 0);
 
   return (
     <>
@@ -800,6 +804,26 @@ function CardFaces({
                 </div>
                 {extra.map((sense) => (
                   <SenseBlock key={sense.id} sense={sense} />
+                ))}
+              </div>
+            ) : null}
+            {relationGroups.length ? (
+              <div className="grid gap-3 border-t border-line pt-3.5">
+                {relationGroups.map(({ kind, items }) => (
+                  <div className="grid gap-1.5" key={kind}>
+                    <div className="flex items-start gap-2">
+                      <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded bg-accent-soft text-[0.6875rem] font-bold text-accent-ink">{RELATION_BADGES[kind]}</span>
+                      <ul className="grid min-w-0 flex-1 gap-1 text-[0.9375rem] leading-snug">
+                        {items.map((rel) => (
+                          <li key={rel.id}>
+                            <span className="font-latin font-semibold" lang="en">{rel.word}</span>
+                            {rel.pos ? <span className="ml-1 font-latin text-[0.8125rem] text-ink-muted">{rel.pos}</span> : null}
+                            <span className="ml-1.5 text-ink-muted">{rel.meaning}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
                 ))}
               </div>
             ) : null}

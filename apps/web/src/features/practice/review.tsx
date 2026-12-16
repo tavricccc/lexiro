@@ -3,7 +3,7 @@ import type * as React from "react";
 import { useQueries } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Check, X } from "@phosphor-icons/react";
-import { descriptionPoints, normalizeWord, type PracticeTask } from "@lexiro/contract";
+import { descriptionPoints, normalizeExample, normalizeWord, type PracticeTask } from "@lexiro/contract";
 import { AnimatedNumber, Button, Segmented, cn } from "design-kit";
 import { errorMessage } from "@/data/api";
 import { starWords } from "@/data/library";
@@ -78,13 +78,19 @@ export function Explanation({ item, step, chosen, brief = false }: { item: Pract
   const reasons = reasonsFor(step, chosen);
   const word = item.kind === "meaning" || item.kind === "reverse";
   const notes = word ? descriptionPoints(item.sense.description) : [];
-  const example = word ? item.sense.examples[0] : undefined;
+  const rawExample = word ? item.sense.examples[0] : undefined;
+  const example = rawExample ? normalizeExample(rawExample) : undefined;
   return (
     <>
       {word && !brief ? (
-        <p className="text-[0.9375rem]"><span className="font-latin font-semibold" lang="en">{item.word}</span> <span className="font-latin text-ink-muted">{item.sense.pos}</span> {item.sense.meaning}</p>
+        <p className="text-[0.9375rem]"><span className="font-latin font-semibold" lang="en">{item.word}</span> {item.sense.pos ? <span className="font-latin text-ink-muted">{item.sense.pos}</span> : null} {item.sense.meaning}</p>
       ) : null}
-      {example ? <p className="rounded-[1rem] bg-surface-raised px-3.5 py-2.5 font-latin text-[0.9375rem] leading-relaxed" lang="en">{example}</p> : null}
+      {example ? (
+        <div className="grid gap-1 rounded-[1rem] bg-surface-raised px-3.5 py-2.5">
+          <p className="font-latin text-[0.9375rem] leading-relaxed" lang="en">{example.en}</p>
+          {example.zh ? <p className="text-[0.875rem] leading-relaxed text-ink-muted">{example.zh}</p> : null}
+        </div>
+      ) : null}
       {notes.length ? <ul className="grid list-disc gap-1 pl-5 text-[0.9375rem] leading-relaxed text-ink-muted marker:text-ink-faint">{notes.map((note, index) => <li key={index}>{note}</li>)}</ul> : null}
       {step.explanation && !word ? <p className="whitespace-pre-line text-[0.9375rem] leading-relaxed text-ink-muted">{step.explanation}</p> : null}
       {reasons.length ? (

@@ -17,13 +17,13 @@ import {
   X,
 } from "@phosphor-icons/react";
 import { toast } from "sonner";
-import { descriptionPoints, type Question, type SetContent, type Word } from "@lexiro/contract";
+import { descriptionPoints, RELATION_KINDS, type Question, type SetContent, type Word } from "@lexiro/contract";
 import { AnimatePresence, motion } from "motion/react";
 import { AnimatedNumber, AppLink, Button, Chip, ConfirmDialog, EmptyState, HeaderButton, Input, ListGroup, ListRow, Menu, Pane, Segmented, cn, timing, useStepDirection } from "design-kit";
 import { errorMessage } from "@/data/api";
 import { deleteWords } from "@/data/library";
 import { useLibrary, usePrefs, useSet } from "@/data/queries";
-import { KIND_LABELS } from "@/domain/labels";
+import { KIND_LABELS, RELATION_BADGES } from "@/domain/labels";
 import { useOnline } from "@/ui/offline-banner";
 import { BottomBar, Loaded, Page } from "@/ui/page";
 import { SetIcon } from "@/ui/set-icon";
@@ -175,7 +175,12 @@ function WordList({ content, query }: { content: SetContent; query: string }) {
 
   const words = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
-    return content.words.filter((word) => !needle || word.word.toLocaleLowerCase().includes(needle) || word.senses.some((sense) => sense.meaning.includes(needle)));
+    return content.words.filter((word) =>
+      !needle ||
+      word.word.toLocaleLowerCase().includes(needle) ||
+      word.senses.some((sense) => sense.meaning.includes(needle)) ||
+      (word.relations ?? []).some((rel) => rel.word.toLocaleLowerCase().includes(needle) || rel.meaning.includes(needle)),
+    );
   }, [content.words, query]);
 
   const starred = content.words.filter((word) => word.starred).length;
@@ -362,13 +367,29 @@ function WordRow({
 /** A word's notes: every sense's description points, in order. */
 const notes = (word: Word) => word.senses.flatMap((sense) => descriptionPoints(sense.description));
 
+function relationSummary(word: Word): string {
+  const rels = word.relations ?? [];
+  if (!rels.length) return "";
+  return RELATION_KINDS
+    .map((kind) => {
+      const count = rels.filter((rel) => rel.kind === kind).length;
+      return count ? `${RELATION_BADGES[kind]} ${count}` : "";
+    })
+    .filter(Boolean)
+    .join(" · ");
+}
+
 function WordText({ word, showMeanings }: { word: Word; showMeanings: boolean }) {
   const main = showMeanings ? meaningLine(word, false) : "";
   const extra = showMeanings ? meaningLine(word, true) : "";
+  const rels = relationSummary(word);
   const points = showMeanings ? notes(word) : [];
   return (
     <span className="min-w-0 flex-1">
-      <span className="block truncate font-latin text-[1.0625rem] font-semibold">{word.word}</span>
+      <span className="flex items-baseline gap-2">
+        <span className="truncate font-latin text-[1.0625rem] font-semibold">{word.word}</span>
+        {rels ? <span className="shrink-0 text-[0.75rem] font-medium text-ink-faint">{rels}</span> : null}
+      </span>
       {main ? <span className="block truncate text-[0.8125rem] text-ink-muted">{main}</span> : null}
       {extra ? (
         <span className="mt-0.5 flex items-baseline gap-1.5 text-[0.8125rem] text-ink-muted">

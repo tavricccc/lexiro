@@ -5,7 +5,8 @@ import ReanimatedSwipeable, {
   type SwipeableMethods,
 } from "react-native-gesture-handler/ReanimatedSwipeable";
 
-import { descriptionPoints, type Word } from "@/core/contract";
+import { descriptionPoints, RELATION_KINDS, type Word } from "@/core/contract";
+import { RELATION_BADGES } from "@/core/domain/labels";
 import { haptics } from "@/lib/haptics";
 import { colors, latin, space, type } from "@/lib/theme";
 import { DescriptionPoints } from "./description-points";
@@ -59,6 +60,14 @@ export const SwipeableWordRow = memo(function SwipeableWordRow({
   const swipeRef = useRef<SwipeableMethods>(null);
   const main = meaningLine(word, false);
   const extra = meaningLine(word, true);
+  const relSummary = (word.relations ?? []).length
+    ? RELATION_KINDS.map((kind) => {
+        const count = (word.relations ?? []).filter((rel) => rel.kind === kind).length;
+        return count ? `${RELATION_BADGES[kind]} ${count}` : "";
+      })
+        .filter(Boolean)
+        .join(" · ")
+    : "";
   const points = word.senses.flatMap((sense) =>
     descriptionPoints(sense.description),
   );
@@ -131,9 +140,16 @@ export const SwipeableWordRow = memo(function SwipeableWordRow({
           style={styles.main}
         >
           <View style={styles.textCol}>
-            <Text style={styles.word} numberOfLines={1}>
-              {word.word}
-            </Text>
+            <View style={styles.wordHead}>
+              <Text style={styles.word} numberOfLines={1}>
+                {word.word}
+              </Text>
+              {relSummary ? (
+                <Text style={styles.relSummary} numberOfLines={1}>
+                  {relSummary}
+                </Text>
+              ) : null}
+            </View>
             {showMeanings && main ? (
               <Text style={styles.meaning} numberOfLines={1}>
                 {main}
@@ -192,10 +208,21 @@ const styles = StyleSheet.create({
     paddingVertical: 11,
     paddingRight: 4,
   },
+  wordHead: {
+    flexDirection: "row",
+    alignItems: "baseline",
+    gap: 8,
+  },
   word: {
     ...latin.semibold,
     fontSize: 17,
     color: colors.ink,
+    flexShrink: 1,
+  },
+  relSummary: {
+    fontSize: 12,
+    fontWeight: "500",
+    color: colors.inkFaint,
   },
   meaning: {
     ...type.hint,

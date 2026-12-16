@@ -15,6 +15,7 @@ import { TASK_HINTS, TASK_LABELS } from "@/core/domain/labels";
 import {
   availableTasks,
   buildRound,
+  hasPractisableRelations,
   roundCapacity,
   type Focus,
 } from "@/core/domain/practice";
@@ -54,6 +55,7 @@ export default function PracticeSetupScreen() {
   const [focus, setFocus] = useState<Focus>(() =>
     params.focus === "weak" || params.focus === "starred" ? params.focus : "all",
   );
+  const [includeRelations, setIncludeRelations] = useState(false);
   // "all" is every card the round can hold; a number past that is not offered.
   const [amount, setAmount] = useState(() =>
     params.amount === "all" ? "all" : "",
@@ -91,12 +93,21 @@ export default function PracticeSetupScreen() {
     return kept.length ? kept : [available[0]];
   }, [available, tasks]);
 
+  const hasRelations = useMemo(() => (loaded ? hasPractisableRelations(data) : false), [loaded, data]);
+  const hasWordTask = activeTasks.includes("meaning") || activeTasks.includes("reverse");
+
   const capacity = useMemo(
     () =>
       loaded && activeTasks.length
-        ? roundCapacity({ contents: data, tasks: activeTasks, focus, learning })
+        ? roundCapacity({
+            contents: data,
+            tasks: activeTasks,
+            focus,
+            learning,
+            includeRelations: hasRelations && includeRelations,
+          })
         : null,
-    [loaded, data, activeTasks, focus, learning],
+    [loaded, data, activeTasks, focus, learning, hasRelations, includeRelations],
   );
   const offered =
     capacity === null
@@ -158,6 +169,7 @@ export default function PracticeSetupScreen() {
       amount: size === "all" ? Infinity : Number(size),
       focus,
       learning,
+      includeRelations: hasRelations && includeRelations,
     });
     if (!items.length) {
       haptics.error();
@@ -251,6 +263,20 @@ export default function PracticeSetupScreen() {
         ) : (
           <Text style={styles.loadingText}>正在讀取單字集…</Text>
         )}
+
+        {hasRelations && hasWordTask ? (
+          <ListGroup title="範圍">
+            <CheckRow
+              title="包含衍生字與片語"
+              subtitle="把主單字底下的衍生字和片語一起加入單字測驗"
+              checked={includeRelations}
+              onPress={() => {
+                setIncludeRelations((on) => !on);
+                setError("");
+              }}
+            />
+          </ListGroup>
+        ) : null}
 
         <View style={styles.section}>
           <Text style={styles.sectionLabel}>出題方式</Text>

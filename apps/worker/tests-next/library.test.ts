@@ -417,4 +417,43 @@ describe("sharing and backup", () => {
     const counts = await lib.importBackup(other, await lib.exportBackup(uid));
     expect(counts).toEqual({ sets: 1, words: 1, questions: 1 });
   });
+
+  it("stores bilingual examples and textbook relations on a headword", async () => {
+    const { uid, lib } = account();
+    const set = await lib.putSet(uid, undefined, { name: "Level 4" });
+    await lib.putWords(uid, set.id, [{
+      word: "mercy",
+      senses: [{ pos: "n.", meaning: "仁慈", examples: [{ en: "Please have mercy on me.", zh: "請饒了我。" }, "She showed no mercy."] }],
+      relations: [
+        { kind: "phrase", word: "have mercy on sb", meaning: "饒了某人", note: "= have pity on sb", examples: [{ en: "Have mercy on him.", zh: "饒了他吧。" }] },
+        { kind: "derivative", word: "merciful", pos: "a.", meaning: "仁慈的" },
+      ],
+    }]);
+    const [word] = (await lib.setContent(uid, set.id)).words;
+    expect(word.senses[0].examples).toEqual([{ en: "Please have mercy on me.", zh: "請饒了我。" }, { en: "She showed no mercy." }]);
+    expect(word.relations.map(({ kind, word: w, pos, meaning, note, examples }) => ({ kind, word: w, pos, meaning, note, examples }))).toEqual([
+      { kind: "phrase", word: "have mercy on sb", pos: undefined, meaning: "饒了某人", note: "= have pity on sb", examples: [{ en: "Have mercy on him.", zh: "饒了他吧。" }] },
+      { kind: "derivative", word: "merciful", pos: "adj.", meaning: "仁慈的", note: undefined, examples: [] },
+    ]);
+  });
+
+  it("merges standalone words into headword relations without losing questions or progress", async () => {
+    const { uid, lib } = account();
+    const set = await lib.putSet(uid, undefined, { name: "Level 4" });
+    const { words: [mercy, merciful] } = await lib.putWords(uid, set.id, [
+      { word: "mercy", senses: [{ pos: "n.", meaning: "仁慈" }] },
+      { word: "merciful", senses: [{ pos: "adj.", meaning: "仁慈的" }] },
+    ]);
+    const senseId = merciful.senses[0].id;
+    await lib.putQuestions(uid, set.id, [vocabulary(senseId)]);
+    await lib.recordAnswers(uid, { batchId: randomUUID(), answers: [{ senseId, wordId: merciful.id, task: "meaning", correct: true, day: "2026-12-16" }] });
+
+    const merged = await lib.mergeWords(uid, set.id, [{ targetWordId: mercy.id, items: [{ wordId: merciful.id, kind: "derivative" }] }]);
+    expect(merged.mergedCount).toBe(1);
+    const content = await lib.setContent(uid, set.id);
+    expect(content.words).toHaveLength(1);
+    expect(content.words[0].relations[0]).toMatchObject({ id: senseId, kind: "derivative", word: "merciful", pos: "adj.", meaning: "仁慈的" });
+    expect(content.questions).toHaveLength(1);
+    expect((await lib.learning(uid)).senses[senseId].wordId).toBe(mercy.id);
+  });
 });

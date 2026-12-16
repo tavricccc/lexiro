@@ -6,9 +6,10 @@ const first = (item: PracticeItem) => item.steps[0] as Step;
 
 let seed = 1;
 const random = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-const word = (id: string, text: string, senses: [string, string][], starred = false): Word => ({
+const word = (id: string, text: string, senses: [string, string][], starred = false, relations: Word["relations"] = []): Word => ({
   id, setId: "s", word: text, starred, updatedAt: "",
   senses: senses.map(([pos, meaning], index) => ({ id: `${id}-${index}`, pos, meaning, examples: [], description: undefined, supplementary: false })),
+  relations,
 });
 const content = (words: Word[], questions: SetContent["questions"] = []): SetContent => ({
   set: { id: "s", name: "S", folderId: null, hue: "mint", icon: "books", order: null, createdAt: "", updatedAt: "", wordCount: words.length, questionCount: questions.length },
@@ -124,5 +125,21 @@ describe("practice rounds", () => {
 
   it("splits a passage into text and blank numbers", () => {
     expect(passageParts("A __1__ b __2__.")).toEqual(["A ", 1, " b ", 2, "."]);
+  });
+
+  it("includes derivatives and phrases only when includeRelations is enabled", () => {
+    const textbook = content([
+      word("w1", "mercy", [["n.", "仁慈"]], false, [
+        { id: "r1", kind: "phrase", word: "have mercy on sb", meaning: "饒了某人", examples: [] },
+        { id: "r2", kind: "derivative", word: "merciful", pos: "adj.", meaning: "仁慈的", examples: [] },
+        { id: "r3", kind: "synonym", word: "kindness", pos: "n.", meaning: "仁慈", examples: [] },
+        { id: "r4", kind: "antonym", word: "merciless", pos: "adj.", meaning: "無情的", examples: [] },
+      ]),
+      word("w2", "mineral", [["n.", "礦物"]]),
+    ]);
+    const without = round({ contents: [textbook], includeRelations: false }).map((item) => first(item).senseId).sort();
+    const withRels = round({ contents: [textbook], includeRelations: true }).map((item) => first(item).senseId).sort();
+    expect(without).toEqual(["w1-0", "w2-0"]);
+    expect(withRels).toEqual(["r1", "r2", "w1-0", "w2-0"]);
   });
 });

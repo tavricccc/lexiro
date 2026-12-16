@@ -60,9 +60,9 @@ describe("history record", () => {
   });
 
   it("keeps only the example a word card's review shows", () => {
-    const word = { kind: "meaning" as const, word: "bank", sense: { id: "x", pos: "n.", meaning: "銀行", examples: ["one", "two"], description: undefined, supplementary: false }, steps: [{ prompt: "bank", options: ["銀行", "河"], answer: 0, senseId: "x", wordId: "w" }] as [Step] };
+    const word = { kind: "meaning" as const, word: "bank", sense: { id: "x", pos: "n.", meaning: "銀行", examples: [{ en: "one", zh: "一" }, { en: "two" }], description: undefined, supplementary: false }, steps: [{ prompt: "bank", options: ["銀行", "河"], answer: 0, senseId: "x", wordId: "w" }] as [Step] };
     const record = toRecord(newRound([word], []), new Date());
-    expect(record.items[0].kind === "meaning" && record.items[0].sense.examples).toEqual(["one"]);
+    expect(record.items[0].kind === "meaning" && record.items[0].sense.examples).toEqual([{ en: "one", zh: "一" }]);
   });
 });
 

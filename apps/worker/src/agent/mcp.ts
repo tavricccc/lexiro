@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
-import { CUSTOM_KIND, LENGTH_RANGES, PARTS_OF_SPEECH, QUESTION_KINDS, type Difficulty, type Question, type QuestionKind, type Word } from "../contract";
+import { CUSTOM_KIND, LENGTH_RANGES, PARTS_OF_SPEECH, QUESTION_KINDS, RELATION_KINDS, type Difficulty, type Question, type QuestionKind, type Word } from "../contract";
 import { HttpError, httpError, issueText } from "../http";
 import type { Library, SetContent } from "../library/repository";
 import { CUSTOM_RULES, questionPrompt, QUESTION_CACHE_KEY } from "../question-prompts";
@@ -45,16 +45,23 @@ sets{folderId?} folders | set{setId} | words{setId,q?,starred?,from?,limit?,view
 prompt{kind,difficulty?} generation rules and outputSchema, once per kind (custom: rules for 自由題型, written with put_questions) | brief{setId,kind,difficulty?,senseIds?,from?,limit?} sources for one generation batch, plus setWords to draw distractors from.
 Lists are pages of summaries (next gives the following offset); view:"detail" returns full items.`;
 const WRITE = `Create or modify. action by type:
-put_words{words:[{id?,word,starred?,senses:[{id?,pos,meaning,description?,examples?,supplementary?}]}]} adds words, or replaces a word given its id (keep sense ids to keep their questions; a sense left out is removed with its questions). A new word spelled like an existing one gains its new meanings. meaning is only the short Chinese meaning, shown as an answer option; textbook notes (usage, collocations, register, related forms) go in description, one point per line, no bullets. pos is one of: ${PARTS_OF_SPEECH.join(" ")} (write v. for vt./vi.).
+put_words{words:[{id?,word,starred?,senses:[{id?,pos,meaning,description?,examples?:[{en,zh?}],supplementary?}],relations?:[{id?,kind,word,pos?,meaning,note?,examples?:[{en,zh?}]}]}]} adds or replaces words (keep sense/relation ids to keep questions). Keep all POS of one headword in senses; put phrases/derivatives/synonyms/antonyms in relations (kind: ${RELATION_KINDS.join("|")}). meaning is short Chinese only; usage notes go in description (one point per line, no bullets). Write 1-2 natural examples with Taiwan Traditional Chinese zh for main senses (and phrases when helpful); derivatives/synonyms/antonyms need no examples unless requested. pos: ${PARTS_OF_SPEECH.join(" ")} (v. for vt./vi.).
+merge_words{merges:[{targetWordId,items:[{wordId,kind,note?}]}]} folds standalone words into a headword's relations, preserving sense ids, progress and questions.
 mark_words{wordIds,starred}
 generated_questions{kind,difficulty,output,senseIds?,mode?} output follows prompt's outputSchema; bind each item with senseId.
-put_questions{questions,mode?} questions in stored format (as read returns them), including 自由題型 (kind custom, see prompt(custom)); with an existing id it replaces that question.
+put_questions{questions,mode?} questions in stored format (including kind custom); existing id replaces it.
 rename_set{name}, move_set{folderId|null}, create_folder{name,parentId?}, update_folder{folderId,name?,parentId?}
-mode: "partial" (default) saves valid items and reports the rest; "atomic" saves nothing on any error. At most 100 questions per write.`;
+mode: "partial" (default) or "atomic". At most 100 questions per write.`;
 const DELETE = `Delete, irreversible; confirm with the user first. action by type: delete_words{wordIds} (also removes the questions that use them), delete_questions{questionIds}, delete_set, delete_folder{folderId} (its sets move to the parent folder).`;
 const VALIDATE = `Check generated questions without writing; same report as write generated_questions.`;
 
-const wordSummary = (word: Word) => ({ id: word.id, word: word.word, ...(word.starred ? { starred: true } : {}), senses: word.senses.map((s) => ({ id: s.id, pos: s.pos, meaning: s.meaning })) });
+const wordSummary = (word: Word) => ({
+  id: word.id,
+  word: word.word,
+  ...(word.starred ? { starred: true } : {}),
+  senses: word.senses.map((s) => ({ id: s.id, pos: s.pos, meaning: s.meaning })),
+  ...(word.relations.length ? { relations: word.relations.map((r) => ({ id: r.id, kind: r.kind, word: r.word, ...(r.pos ? { pos: r.pos } : {}), meaning: r.meaning })) } : {}),
+});
 function questionSummary(question: Question) {
   const text = question.kind === "custom" ? `${question.label}: ${question.passage ?? question.items[0].prompt}` : "items" in question ? question.passage : question.prompt;
   return {
@@ -126,7 +133,7 @@ export class AgentTools {
       }
       case "words": {
         const { words } = await content(this.setId(request.setId));
-        const matching = words.filter((word) => (request.starred === undefined || word.starred === request.starred) && (!request.q || contains([word.word, word.senses.map((s) => s.meaning)], request.q)));
+        const matching = words.filter((word) => (request.starred === undefined || word.starred === request.starred) && (!request.q || contains([word.word, word.senses.map((s) => s.meaning), word.relations.map((r) => [r.word, r.meaning])], request.q)));
         return page<unknown>(detail ? matching : matching.map(wordSummary), request);
       }
       case "word": {
@@ -206,6 +213,20 @@ export class AgentTools {
         const { words } = input({ words: z.array(z.unknown()).min(1).max(200) });
         const result = await lib.putWords(uid, setId, words as never);
         return { saved: result.words.map(wordSummary), removedQuestionIds: result.removedQuestionIds };
+      }
+      case "merge_words": {
+        const { merges } = input({
+          merges: z.array(z.strictObject({
+            targetWordId: z.string(),
+            items: z.array(z.strictObject({
+              wordId: z.string(),
+              kind: z.enum(RELATION_KINDS),
+              note: z.string().max(500).optional(),
+            })).min(1).max(40),
+          })).min(1).max(100),
+        });
+        const result = await lib.mergeWords(uid, setId, merges);
+        return { mergedCount: result.mergedCount, saved: result.words.map(wordSummary) };
       }
       case "mark_words": {
         const { wordIds, starred } = input({ wordIds: z.array(z.string()).min(1).max(500), starred: z.boolean() });

@@ -68,11 +68,12 @@ const contents: Record<string, SetContent> = {};
 for (const [setId, raw] of Object.entries(RAW)) {
   const words: Word[] = raw.words.map(([word, pos, meaning, example], i) => ({
     id: `${setId}-w${i}`, setId, word, starred: i % 4 === 1, updatedAt: now,
-    senses: [{ id: `${setId}-s${i}`, pos, meaning, examples: [example], supplementary: false } as Word["senses"][number]],
+    senses: [{ id: `${setId}-s${i}`, pos, meaning, examples: [{ en: example }], supplementary: false } as Word["senses"][number]],
+    relations: [],
   }));
   const questions: Question[] = words.slice(0, 4).map((w, i) => ({
     id: `${setId}-q${i}`, setId, kind: "vocabulary", difficulty: ((i % 3) + 1) as 1 | 2 | 3,
-    prompt: w.senses[0]!.examples[0]!.replace(new RegExp(w.word, "i"), "_____"),
+    prompt: w.senses[0]!.examples[0]!.en.replace(new RegExp(w.word, "i"), "_____"),
     options: [w.word, ...words.filter((o) => o.id !== w.id).slice(0, 3).map((o) => o.word)],
     answer: 0, senseId: w.senses[0]!.id, explanation: undefined, createdAt: now, updatedAt: now,
   }));

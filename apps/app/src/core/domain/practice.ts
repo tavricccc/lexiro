@@ -9,10 +9,11 @@ import {
   type PracticeTask,
   type Question,
   type QuestionKind,
+  type Relation,
+  type RelationKind,
   type Sense,
   type SetContent,
   type VocabularyQuestion,
-  type Word,
   type CustomQuestion,
 } from "@/core/contract";
 
@@ -49,6 +50,8 @@ export interface RoundOptions {
   amount: number;
   focus: Focus;
   learning: Learning;
+  /** Also practise derivatives and phrases attached to headwords. */
+  includeRelations?: boolean;
   random?: () => number;
 }
 
@@ -61,11 +64,45 @@ export function shuffle<T>(values: readonly T[], random: () => number = Math.ran
   return result;
 }
 
-interface Entry { word: Word; sense: Sense }
+const PRACTISABLE_RELATIONS = new Set<RelationKind>(["phrase", "derivative"]);
 
-/** Every sense the round may practise, in the order it should come up. */
-function poolOf(contents: SetContent[], focus: Focus, learning: Learning, random: () => number): Entry[] {
-  const entries = contents.flatMap((content) => content.words.filter((word) => focus !== "starred" || word.starred).flatMap((word) => word.senses.map((sense) => ({ word, sense }))));
+/** Whether any selected set has derivatives or phrases that can join word practice. */
+export function hasPractisableRelations(contents: SetContent[]): boolean {
+  return contents.some((content) => content.words.some((word) => (word.relations ?? []).some((rel) => PRACTISABLE_RELATIONS.has(rel.kind))));
+}
+
+interface Entry { wordId: string; word: string; ownMeanings: string[]; sense: Sense }
+
+function relationAsSense(rel: Relation): Sense {
+  return {
+    id: rel.id,
+    pos: rel.pos ?? (rel.kind === "phrase" ? "phr." : ""),
+    meaning: rel.meaning,
+    examples: rel.examples ?? [],
+    description: rel.note,
+    supplementary: false,
+  };
+}
+
+function entriesOf(contents: SetContent[], focus: Focus, includeRelations: boolean): Entry[] {
+  return contents.flatMap((content) =>
+    content.words
+      .filter((word) => focus !== "starred" || word.starred)
+      .flatMap((word): Entry[] => {
+        const ownMeanings = word.senses.map((sense) => sense.meaning);
+        const main: Entry[] = word.senses.map((sense) => ({ wordId: word.id, word: word.word, ownMeanings, sense }));
+        if (!includeRelations) return main;
+        const rels: Entry[] = (word.relations ?? [])
+          .filter((rel) => PRACTISABLE_RELATIONS.has(rel.kind))
+          .map((rel) => ({ wordId: word.id, word: rel.word, ownMeanings: [rel.meaning], sense: relationAsSense(rel) }));
+        return [...main, ...rels];
+      }),
+  );
+}
+
+/** Every sense (and optional derivative/phrase) the round may practise, in the order it should come up. */
+function poolOf(contents: SetContent[], focus: Focus, learning: Learning, random: () => number, includeRelations = false): Entry[] {
+  const entries = entriesOf(contents, focus, includeRelations);
   const shuffled = shuffle(entries, random);
   if (focus !== "weak") return shuffled;
   // Least familiar first; among equals, the one practised longest ago.
@@ -79,20 +116,20 @@ function poolOf(contents: SetContent[], focus: Focus, learning: Learning, random
  * of speech is preferred, so the right answer is never ambiguous.
  */
 function wordStep(kind: "meaning" | "reverse", entry: Entry, all: Entry[], random: () => number): Step | null {
-  const { word, sense } = entry;
-  const norm = normalizeWord(word.word);
+  const { wordId, word, ownMeanings, sense } = entry;
+  const norm = normalizeWord(word);
   let right: string, rightGloss: string, candidates: { text: string; gloss: string; pos: string; samePos: boolean }[];
   if (kind === "meaning") {
     right = sense.meaning;
-    rightGloss = word.word;
-    const own = new Set(word.senses.map((s) => s.meaning));
-    candidates = all.filter((other) => normalizeWord(other.word.word) !== norm && !own.has(other.sense.meaning)).map((other) => ({ text: other.sense.meaning, gloss: other.word.word, pos: other.sense.pos, samePos: other.sense.pos === sense.pos }));
+    rightGloss = word;
+    const own = new Set(ownMeanings);
+    candidates = all.filter((other) => normalizeWord(other.word) !== norm && !own.has(other.sense.meaning)).map((other) => ({ text: other.sense.meaning, gloss: other.word, pos: other.sense.pos, samePos: !!sense.pos && other.sense.pos === sense.pos }));
   } else {
-    right = word.word;
+    right = word;
     rightGloss = sense.meaning;
     // A word that also carries this meaning would be a second right answer.
-    const sharing = new Set(all.filter((other) => other.sense.meaning === sense.meaning).map((other) => normalizeWord(other.word.word)));
-    candidates = all.filter((other) => !sharing.has(normalizeWord(other.word.word))).map((other) => ({ text: other.word.word, gloss: other.sense.meaning, pos: other.sense.pos, samePos: other.sense.pos === sense.pos }));
+    const sharing = new Set(all.filter((other) => other.sense.meaning === sense.meaning).map((other) => normalizeWord(other.word)));
+    candidates = all.filter((other) => !sharing.has(normalizeWord(other.word))).map((other) => ({ text: other.word, gloss: other.sense.meaning, pos: other.sense.pos, samePos: !!sense.pos && other.sense.pos === sense.pos }));
   }
   const seen = new Set([right.toLocaleLowerCase()]);
   const pick: string[] = [];
@@ -111,11 +148,11 @@ function wordStep(kind: "meaning" | "reverse", entry: Entry, all: Entry[], rando
   if (pick.length < 1) return null;
   const options = shuffle([right, ...pick], random);
   return {
-    prompt: kind === "meaning" ? word.word : sense.meaning,
+    prompt: kind === "meaning" ? word : sense.meaning,
     options,
     answer: options.indexOf(right),
     senseId: sense.id,
-    wordId: word.id,
+    wordId,
     explanation: sense.description,
     glosses: options.map((option) => glossFor.get(option)),
     poses: options.map((option) => posFor.get(option)),
@@ -128,6 +165,10 @@ const meaningsOf = (contents: SetContent[]) => {
   for (const content of contents) for (const word of content.words) {
     const key = normalizeWord(word.word);
     if (!byWord.has(key)) byWord.set(key, { meaning: word.senses.map((sense) => sense.meaning).join("；"), pos: word.senses[0]?.pos });
+    for (const rel of word.relations ?? []) {
+      const relKey = normalizeWord(rel.word);
+      if (!byWord.has(relKey)) byWord.set(relKey, { meaning: rel.meaning, pos: rel.pos });
+    }
   }
   return (options: string[]) => {
     const found = options.map((option) => byWord.get(normalizeWord(option)));
@@ -137,7 +178,10 @@ const meaningsOf = (contents: SetContent[]) => {
 
 const wordOf = (contents: SetContent[]) => {
   const bySense = new Map<string, string>();
-  for (const content of contents) for (const word of content.words) for (const sense of word.senses) bySense.set(sense.id, word.id);
+  for (const content of contents) for (const word of content.words) {
+    for (const sense of word.senses) bySense.set(sense.id, word.id);
+    for (const rel of word.relations ?? []) bySense.set(rel.id, word.id);
+  }
   return bySense;
 };
 
@@ -184,8 +228,8 @@ const sensesOf = (question: Question) => ("items" in question ? question.items.m
  * What a round may draw from: the senses for word tasks in the order they
  * should come up, and per question task its questions in that order.
  */
-function sources({ contents, tasks, focus, learning, random }: Omit<RoundOptions, "amount"> & { random: () => number }) {
-  const pool = poolOf(contents, focus, learning, random);
+function sources({ contents, tasks, focus, learning, includeRelations = false, random }: Omit<RoundOptions, "amount"> & { random: () => number }) {
+  const pool = poolOf(contents, focus, learning, random, includeRelations);
   const inPool = new Set(pool.map((entry) => entry.sense.id));
   const order = new Map(pool.map((entry, index) => [entry.sense.id, index]));
   const wordIds = wordOf(contents);
@@ -216,9 +260,9 @@ export function roundCapacity(options: Omit<RoundOptions, "amount" | "random">):
  * senses were all asked already waits until no card brings a new one. Cards
  * are built only as they are dealt.
  */
-export function buildRound({ contents, tasks, amount, focus, learning, random = Math.random }: RoundOptions): PracticeItem[] {
-  const { pool, wordTasks, questions, wordIds } = sources({ contents, tasks, focus, learning, random });
-  const all = contents.flatMap((content) => content.words.flatMap((word) => word.senses.map((sense) => ({ word, sense }))));
+export function buildRound({ contents, tasks, amount, focus, learning, includeRelations = false, random = Math.random }: RoundOptions): PracticeItem[] {
+  const { pool, wordTasks, questions, wordIds } = sources({ contents, tasks, focus, learning, includeRelations, random });
+  const all = entriesOf(contents, "all", includeRelations);
   const gloss = meaningsOf(contents);
   // The pool is dealt out to the word tasks in turn; a task that cannot ask a sense hands it to another.
   function* wordLane(lane: number): Generator<PracticeItem> {
@@ -226,7 +270,7 @@ export function buildRound({ contents, tasks, amount, focus, learning, random = 
       const entry = pool[at];
       for (const task of [...wordTasks.slice(lane), ...wordTasks.slice(0, lane)] as ("meaning" | "reverse")[]) {
         const step = wordStep(task, entry, all, random);
-        if (step) { yield { kind: task, word: entry.word.word, sense: entry.sense, steps: [step] }; break; }
+        if (step) { yield { kind: task, word: entry.word, sense: entry.sense, steps: [step] }; break; }
       }
     }
   }

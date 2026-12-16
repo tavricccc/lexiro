@@ -8,7 +8,7 @@ import { useLearning } from "@/data/learning";
 import { setQuery, useLibrary, usePrefs } from "@/data/queries";
 import { clearRound, saveRound, useSavedRound } from "@/data/round-store";
 import { TASK_HINTS, TASK_LABELS } from "@/domain/labels";
-import { availableTasks, buildRound, roundCapacity, type Focus } from "@/domain/practice";
+import { availableTasks, buildRound, hasPractisableRelations, roundCapacity, type Focus } from "@/domain/practice";
 import { newRound } from "@/domain/round";
 import { orderedSets } from "@/features/library/library-page";
 import { BottomBar, Page } from "@/ui/page";
@@ -43,6 +43,7 @@ export default function SetupPage() {
     const asked = params.get("focus");
     return asked === "weak" || asked === "starred" ? asked : "all";
   });
+  const [includeRelations, setIncludeRelations] = useState(false);
   // "all" is every card the round can hold; a number past that is not offered.
   const [amount, setAmount] = useState(() => (params.get("amount") === "all" ? "all" : ""));
   const [error, setError] = useState("");
@@ -66,7 +67,9 @@ export default function SetupPage() {
       return kept.length ? kept : [available[0]];
     });
   }, [available]);
-  const capacity = useMemo(() => (loaded && tasks.length ? roundCapacity({ contents: data, tasks, focus, learning }) : null), [loaded, data, tasks, focus, learning]);
+  const hasRelations = useMemo(() => (loaded ? hasPractisableRelations(data) : false), [loaded, data]);
+  const hasWordTask = tasks.includes("meaning") || tasks.includes("reverse");
+  const capacity = useMemo(() => (loaded && tasks.length ? roundCapacity({ contents: data, tasks, focus, learning, includeRelations: hasRelations && includeRelations }) : null), [loaded, data, tasks, focus, learning, hasRelations, includeRelations]);
   const offered = capacity === null ? AMOUNTS : AMOUNTS.filter((value) => Number(value) < capacity);
   const wanted = amount || AMOUNTS.find((value) => Number(value) >= (prefs.data?.practiceSize ?? 20)) || "all";
   const size = offered.includes(wanted) ? wanted : "all";
@@ -87,7 +90,7 @@ export default function SetupPage() {
     setTasks((current) => (current.includes(task) ? (current.length > 1 ? current.filter((value) => value !== task) : current) : [...current, task]));
   };
   const start = () => {
-    const items = buildRound({ contents: data, tasks, amount: size === "all" ? Infinity : Number(size), focus, learning });
+    const items = buildRound({ contents: data, tasks, amount: size === "all" ? Infinity : Number(size), focus, learning, includeRelations: hasRelations && includeRelations });
     if (!items.length) return setError(focus === "starred" ? "選的單字集裡沒有標星的單字。" : "這些題型在選的單字集裡沒有可以出的題目。");
     if (!saved) setStarting(true);
     saveRound(newRound(items, ids));
@@ -169,6 +172,29 @@ export default function SetupPage() {
           <p className="px-1 text-sm text-ink-faint">正在讀取單字集…</p>
         </section>
       )}
+      {hasRelations && hasWordTask ? (
+        <ListGroup title="範圍">
+          <li>
+            <button
+              aria-pressed={includeRelations}
+              className={cn(
+                "flex min-h-14 w-full items-center gap-3.5 px-4 py-2.5 text-left outline-none transition-colors duration-[var(--motion-control)] hover:bg-surface-raised active:bg-surface-pressed focus-visible:bg-surface-raised",
+                includeRelations && "bg-accent-soft/35 hover:bg-accent-soft/50",
+              )}
+              onClick={() => { setIncludeRelations((on) => !on); setError(""); }}
+              type="button"
+            >
+              <span className="min-w-0 flex-1">
+                <span className="block font-medium">包含衍生字與片語</span>
+                <span className="block text-[0.8125rem] text-ink-muted">把主單字底下的衍生字和片語一起加入單字測驗</span>
+              </span>
+              <span aria-hidden className={cn("grid size-6 shrink-0 place-items-center rounded-full border-2 transition-colors duration-[var(--motion-control)]", includeRelations ? "border-contrast bg-contrast text-on-contrast" : "border-ink-faint/50")}>
+                {includeRelations ? <Check className="mark-in size-3.5" weight="bold" /> : null}
+              </span>
+            </button>
+          </li>
+        </ListGroup>
+      ) : null}
       <section className="grid gap-2">
         <h2 className="px-1 text-[0.8125rem] font-medium text-ink-muted">出題方式</h2>
         <Segmented label="出題方式" onChange={(next) => { setFocus(next); setError(""); }} options={[{ value: "all", label: "隨機" }, { value: "weak", label: "不熟的優先" }, { value: "starred", label: "只練標星" }]} value={focus} />
