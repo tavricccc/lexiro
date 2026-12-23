@@ -23,7 +23,7 @@ export default function RoundPage() {
   const leave = useLeave();
   const [confirm, setConfirm] = useState(false);
   const [status, setStatus] = useState<ActionStatus>("idle");
-  const missed = useMemo(() => (record ? result(record).missed : []), [record]);
+  const { missed, waiting } = useMemo(() => result(record ?? { items: [], choices: [] }), [record]);
   // Starring here stars the word in its set; a word from outside the sets shows as it was marked.
   const marks = useMemo(() => ({ words, marked: record?.marked ?? [] }), [words, record?.marked]);
   const back = { href: "/app/progress/history", label: "回到練習紀錄" };
@@ -61,7 +61,7 @@ export default function RoundPage() {
     >
       <MarksContext.Provider value={marks}>
         <div className="grid gap-3">
-          <ScoreCard correct={record.correct} label={record.tasks.map((task) => TASK_LABELS[task]).join("、")} marked={record.marked.length} time={duration(record.startedAt, record.endedAt)} total={record.total}>
+          <ScoreCard correct={record.correct} label={record.tasks.map((task) => TASK_LABELS[task]).join("、")} marked={record.marked.length} time={duration(record.startedAt, record.endedAt)} total={record.total} waiting={waiting}>
             {missed.length ? (
               <Button className="bg-canvas text-ink hover:bg-canvas/90" onClick={again} size="lg"><ArrowCounterClockwise weight="bold" />再練錯的 {missed.length} 題</Button>
             ) : null}

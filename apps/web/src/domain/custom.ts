@@ -1,8 +1,11 @@
-import type { CustomItem, CustomStep } from "@lexiro/contract";
+import { isWritten, type Choice, type CustomItem, type CustomStep } from "@lexiro/contract";
 import { shuffle } from "./practice";
 
 export { answeredText, isComplete, isCustomStep, isRight, isWritten, normalizeTyped, rightAnswerText } from "@lexiro/contract";
 export type { Choice, CustomStep, Written } from "@lexiro/contract";
+
+/** A written answer nobody gave a score yet: neither right nor wrong. */
+export const isUnscored = (choice: Choice | null | undefined) => isWritten(choice) && choice.score === null;
 
 /** Shuffles a list so that, with two or more entries, it never comes out in its original order. */
 export function scramble<T>(values: readonly T[], random: () => number): number[] {

@@ -38,11 +38,12 @@ export function Results({ round, onAgain, update }: { round: Round; onAgain: (it
         <div className="mx-auto grid w-full max-w-xl content-start gap-3 px-3 pb-[calc(var(--safe-bottom)+2.5rem)] pt-[calc(var(--safe-top)+1rem)] md:pt-[calc(var(--safe-top)+2.5rem)]">
           <ScoreCard
             correct={outcome.correct}
-            label={exam ? (exam.waiting ? `還有 ${exam.waiting} 題要自己評分` : "模擬考") : "這一輪完成了"}
+            label={outcome.waiting ? `還有 ${outcome.waiting} 題要自己評分` : exam ? "模擬考" : "這一輪完成了"}
             marked={marked.length}
             points={exam ?? undefined}
             time={round.exam ? clock(round.exam.spent) : duration(round.startedAt, endedAt)}
             total={outcome.total}
+            waiting={outcome.waiting}
           >
             <div className="grid grid-cols-[1.4fr_1fr] gap-2">
               {outcome.missed.length ? (

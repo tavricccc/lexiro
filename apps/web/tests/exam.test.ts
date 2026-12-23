@@ -41,9 +41,9 @@ describe("official scoring", () => {
     expect(stepScore(multiple, null)).toBe(0);
   });
 
-  it("adds up points by part and tells what still waits for a score", () => {
+  it("adds up points by part, with nothing yet for an answer without a score", () => {
     const writing: PracticeItem = { kind: "translation", questionId: "t", steps: [0, 1].map(() => ({ mode: "write" as const, prompt: "p", senseId: "s", wordId: "w", reference: ["r"] })) };
-    expect(examScore({ items: [{ kind: "mixed", questionId: "m", steps: [multiple] }, writing], choices: [[[0]], [{ text: "x", score: 0.5 }, { text: "y", score: null }]] })).toEqual({ points: 12, earned: 4.4, waiting: 1 });
+    expect(examScore({ items: [{ kind: "mixed", questionId: "m", steps: [multiple] }, writing], choices: [[[0]], [{ text: "x", score: 0.5 }, { text: "y", score: null }]] })).toEqual({ points: 12, earned: 4.4 });
   });
 });
 

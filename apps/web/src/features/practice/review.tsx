@@ -8,7 +8,7 @@ import { AnimatedNumber, Button, Segmented, cn } from "design-kit";
 import { errorMessage } from "@/data/api";
 import { starWords } from "@/data/library";
 import { setQuery } from "@/data/queries";
-import { answeredText, isCustomStep, isRight, isWritten, rightAnswerText, type Choice, type CustomStep } from "@/domain/custom";
+import { answeredText, isCustomStep, isRight, isUnscored, isWritten, rightAnswerText, type Choice, type CustomStep } from "@/domain/custom";
 import { TASK_LABELS } from "@/domain/labels";
 import { isMarked, promptWord, wordIndex, type SetWord } from "@/domain/marks";
 import { isWordItem, type PracticeItem, type Step } from "@/domain/practice";
@@ -125,10 +125,12 @@ export function duration(from: string, to: string | number) {
 }
 
 /** A finished round's score on the dark card, with its counts and the actions that follow. */
-export function ScoreCard({ label, total, correct, marked, time, points, children }: {
+export function ScoreCard({ label, total, correct, waiting, marked, time, points, children }: {
   label: React.ReactNode;
   total: number;
   correct: number;
+  /** Written answers without a score, which are not wrong. */
+  waiting: number;
   marked: number;
   time: string;
   /** An exam's points, shown in place of the share answered right. */
@@ -143,7 +145,7 @@ export function ScoreCard({ label, total, correct, marked, time, points, childre
         <p className="mt-1 font-latin text-[4.25rem] font-bold leading-none tracking-[-0.04em]">{points ? <>{points.earned}<span className="text-3xl text-canvas/55"> / {points.points}</span></> : <><AnimatedNumber value={score} /><span className="text-3xl text-canvas/55">%</span></>}</p>
       </div>
       <dl className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-canvas/70">
-        {[["答對", String(correct)], ["答錯", String(total - correct)], ["標星", String(marked)], ["用時", time]].map(([name, value]) => (
+        {[["答對", String(correct)], ["答錯", String(total - correct - waiting)], ["標星", String(marked)], ["用時", time]].map(([name, value]) => (
           <div className="flex items-baseline gap-1" key={name}><dt className="order-2">{name}</dt><dd className="font-latin text-base font-semibold text-canvas">{value}</dd></div>
         ))}
       </dl>
@@ -163,7 +165,7 @@ type ReviewFilter = "missed" | "starred" | "all";
 export function RoundReview({ items, choices, marked, partial = false, written = true }: { items: PracticeItem[]; choices: (Choice | null)[][]; marked: string[]; partial?: boolean; written?: boolean }) {
   const { words } = useContext(MarksContext);
   const steps = useMemo(() => items.flatMap((item, index) => (item.steps as (Step | CustomStep)[]).map((step, at) => ({ item, step, key: `${index}-${at}`, at, choice: choices[index]?.[at] }))).filter((entry) => written || !isWritten(entry.choice)), [items, choices, written]);
-  const missed = useMemo(() => steps.filter((entry) => !isRight(entry.step, entry.choice)), [steps]);
+  const missed = useMemo(() => steps.filter((entry) => !isUnscored(entry.choice) && !isRight(entry.step, entry.choice)), [steps]);
   const [filter, setFilter] = useState<ReviewFilter>(missed.length ? "missed" : marked.length ? "starred" : "all");
   const [switched, setSwitched] = useState(false);
   const options = [
@@ -212,7 +214,7 @@ function ReviewItem({ item, step, choice }: { item: PracticeItem; step: Step | C
   const explained = hasExplanation(item, step, choice);
   const [open, setOpen] = useState(!right);
   const written = isWritten(choice);
-  const waiting = written && choice.score === null;
+  const waiting = isUnscored(choice);
   return (
     <li className="grid gap-1.5 rounded-[1.5rem] bg-surface px-4 py-3.5">
       <div className="flex items-start gap-2.5">

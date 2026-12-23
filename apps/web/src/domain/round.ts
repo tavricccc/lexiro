@@ -1,5 +1,5 @@
 import { ROUND_ITEM_LIMIT, ROUND_SIZE_LIMIT, type PracticeTask, type RoundRecord, type RoundSummary } from "@lexiro/contract";
-import { isCustomStep, isRight, isWritten, type Choice, type CustomStep } from "./custom";
+import { isCustomStep, isRight, isUnscored, isWritten, type Choice, type CustomStep } from "./custom";
 import { isWordItem, type PracticeItem, type Step } from "./practice";
 
 /** A mock exam: every card open until it is handed in, against the clock. */
@@ -189,7 +189,7 @@ function settledSteps(round: Round, card: number): number[] {
   const every = steps.map((_, at) => at);
   const choices = round.choices[card] ?? [];
   // A written answer nobody scored says nothing yet.
-  const scored = (at: number) => { const choice = choices[at]; return !isWritten(choice) || choice.score !== null; };
+  const scored = (at: number) => !isUnscored(choices[at]);
   if (round.exam) return finished(round) ? every.filter((at) => !isOpen(choices[at]) && scored(at)) : [];
   if (card < round.index) return every.filter(scored);
   if (card > round.index) return [];
@@ -216,7 +216,7 @@ export function scoreWritten(round: Round, card: number, at: number, score: numb
 }
 
 /** Whether a written answer on the shown card still waits for its score. */
-export const needsScore = (round: Round) => round.revealed && !finished(round) && (round.choices[round.index] ?? []).some((choice, at) => isWritten(choice) && choice.score === null && (onPaper(round) || at === round.step));
+export const needsScore = (round: Round) => round.revealed && !finished(round) && (round.choices[round.index] ?? []).some((choice, at) => isUnscored(choice) && (onPaper(round) || at === round.step));
 
 /** A typed answer the learner says was right after all: it counts as the accepted answer. */
 export function acceptTyped(round: Round, at = round.step): Round {
@@ -228,23 +228,27 @@ export function acceptTyped(round: Round, at = round.step): Round {
 export interface RoundResult {
   total: number;
   correct: number;
+  /** Written answers nobody scored yet: neither right nor wrong. */
+  waiting: number;
   /** Cards with at least one wrong or skipped step. */
   missed: PracticeItem[];
 }
 
 export function result(round: Pick<Round, "items" | "choices">): RoundResult {
-  let total = 0, correct = 0;
+  let total = 0, correct = 0, waiting = 0;
   const missed: PracticeItem[] = [];
   round.items.forEach((item, index) => {
     let clean = true;
     item.steps.forEach((step, at) => {
       total += 1;
-      if (isRight(step, round.choices[index][at])) correct += 1;
+      const choice = round.choices[index][at];
+      if (isUnscored(choice)) waiting += 1;
+      else if (isRight(step, choice)) correct += 1;
       else clean = false;
     });
     if (!clean) missed.push(item);
   });
-  return { total, correct, missed };
+  return { total, correct, waiting, missed };
 }
 
 /** A finished round as the practice history keeps it. */
@@ -284,7 +288,7 @@ export function fitRecord(record: PracticeRecord): PracticeRecord {
   if (record.items.length <= ROUND_ITEM_LIMIT && bytes(record) <= ROUND_SIZE_LIMIT) return record;
   const missed = new Set(result(record).missed);
   const indices = record.items.map((_, index) => index);
-  const wanted = missed.size ? indices.filter((index) => missed.has(record.items[index])) : indices;
+  const wanted = missed.size ? indices.filter((index) => missed.has(record.items[index]) || record.choices[index].some(isUnscored)) : indices;
   let keep = wanted.slice(0, ROUND_ITEM_LIMIT);
   const pick = (chosen: number[]) => ({ ...record, items: chosen.map((index) => record.items[index]), choices: chosen.map((index) => record.choices[index] ?? []) });
   let fitted = pick(keep);

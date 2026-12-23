@@ -27,6 +27,12 @@ describe("a practice round", () => {
     const outcome = result(check(fill(advance(choose(newRound(items, []), 0)), 0, 1)));
     expect([outcome.correct, outcome.total, outcome.missed.map((item) => item.kind)]).toEqual([2, 3, ["wordBank"]]);
   });
+
+  it("counts a written answer without a score as waiting, neither right nor missed", () => {
+    const write = { mode: "write" as const, prompt: "p", senseId: "s", wordId: "w", reference: ["r"] };
+    const items = [{ kind: "translation" as const, questionId: "t", steps: [write, write] }];
+    expect(result({ items, choices: [[{ text: "x", score: 1 }, { text: "y", score: null }]] })).toEqual({ total: 2, correct: 1, waiting: 1, missed: [] });
+  });
 });
 
 describe("a passage answered as a whole", () => {

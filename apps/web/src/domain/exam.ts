@@ -25,19 +25,16 @@ export function stepScore(step: Step | CustomStep, choice: Choice | null | undef
 
 export interface ExamScore {
   points: number;
+  /** Written answers nobody scored yet earn nothing so far. */
   earned: number;
-  /** Written answers nobody scored yet; their points are not in `earned`. */
-  waiting: number;
 }
 
 export function examScore({ items, choices }: { items: PracticeItem[]; choices: (Choice | null)[][] }): ExamScore {
-  const score: ExamScore = { points: 0, earned: 0, waiting: 0 };
+  const score: ExamScore = { points: 0, earned: 0 };
   items.forEach((item, card) => (item.steps as (Step | CustomStep)[]).forEach((step, at) => {
-    const choice = choices[card]?.[at];
     const points = stepPoints(item, step);
     score.points += points;
-    score.earned += points * stepScore(step, choice);
-    if (isWritten(choice) && choice.score === null) score.waiting += 1;
+    score.earned += points * stepScore(step, choices[card]?.[at]);
   }));
   score.earned = Math.round(score.earned * 10) / 10;
   return score;
