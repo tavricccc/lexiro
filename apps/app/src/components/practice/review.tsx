@@ -11,11 +11,20 @@ import { PressableScale } from "@/components/ui/pressable-scale";
 import { Segmented } from "@/components/ui/segmented";
 import { SpeakButton } from "@/components/ui/speak-button";
 import { StarButton } from "@/components/ui/star-button";
-import { descriptionPoints, normalizeExample, normalizeWord, type PracticeTask } from "@/core/contract";
-import { isCustomStep, isRight, rightAnswerText, type Choice, type CustomStep } from "@/core/domain/custom";
+import { descriptionPoints, isComposed, normalizeExample, normalizeWord } from "@/core/contract";
+import {
+  answeredText,
+  isCustomStep,
+  isRight,
+  isUnscored,
+  isWritten,
+  rightAnswerText,
+  type Choice,
+  type CustomStep,
+} from "@/core/domain/custom";
 import { TASK_LABELS } from "@/core/domain/labels";
 import { isMarked, promptWord, wordIndex, type SetWord } from "@/core/domain/marks";
-import type { PracticeItem, Step } from "@/core/domain/practice";
+import { isWordItem, type PracticeItem, type Step } from "@/core/domain/practice";
 import { errorMessage } from "@/data/api";
 import { starWords } from "@/data/library";
 import { setQuery } from "@/data/queries";
@@ -36,7 +45,7 @@ interface Marks {
 export const MarksContext = createContext<Marks>({ words: new Map(), marked: [] });
 
 export const kindLabel = (item: PracticeItem) =>
-  item.kind === "custom" ? item.label : TASK_LABELS[item.kind as PracticeTask];
+  (isComposed(item) && item.label) || TASK_LABELS[item.kind];
 
 /** The words of a round's sets, by spelling, for starring them from the round. */
 export function useSetWords(setIds: string[]) {
@@ -118,7 +127,7 @@ function hasExplanation(
   step: Step | CustomStep,
   chosen: Choice | null | undefined,
 ) {
-  if (item.kind === "meaning" || item.kind === "reverse") {
+  if (isWordItem(item)) {
     return Boolean(item.sense.examples[0]) || descriptionPoints(item.sense.description).length > 0;
   }
   return Boolean(step.explanation) || reasonsFor(step, chosen).length > 0;
@@ -134,7 +143,7 @@ export function ExplanationBlock({
   chosen: Choice | null | undefined;
 }) {
   const reasons = reasonsFor(step, chosen);
-  const wordTask = item.kind === "meaning" || item.kind === "reverse";
+  const wordTask = isWordItem(item);
   const rawExample = wordTask ? item.sense.examples[0] : undefined;
   const example = rawExample ? normalizeExample(rawExample) : undefined;
   const notes = wordTask ? descriptionPoints(item.sense.description) : [];
@@ -176,19 +185,21 @@ export function ExplanationBlock({
   );
 }
 
-function answeredText(step: Step | CustomStep, choice: Choice | null | undefined): string {
-  if (choice === null || choice === undefined) return "沒作答";
-  if (typeof choice === "string") return choice;
-  const options =
-    !isCustomStep(step) || step.mode === "single" || step.mode === "multiple" ? step.options : [];
-  return (Array.isArray(choice) ? choice : [choice]).map((i) => options[i]).join("、");
-}
-
 function pickedGloss(
   step: Step | CustomStep,
   choice: Choice | null | undefined,
 ): string | undefined {
   return typeof choice === "number" && !isCustomStep(step) ? step.glosses?.[choice] : undefined;
+}
+
+/** What an Agent said about a written answer. */
+function AgentFeedback({ value }: { value: Choice | null | undefined }) {
+  if (!isWritten(value) || !value.feedback) return null;
+  return (
+    <Text selectable style={styles.agentFeedback}>
+      {value.feedback}
+    </Text>
+  );
 }
 
 /** How long a round took, as m:ss or h:mm:ss. */
@@ -206,15 +217,21 @@ export function ScoreCard({
   label,
   total,
   correct,
+  waiting,
   marked,
   time,
+  points,
   children,
 }: {
   label: string;
   total: number;
   correct: number;
+  /** Written answers without a score, which are not wrong. */
+  waiting: number;
   marked: number;
   time: string;
+  /** An exam's points, shown in place of the share answered right. */
+  points?: { earned: number; points: number };
   children?: ReactNode;
 }) {
   const score = total ? Math.round((correct / total) * 100) : 0;
@@ -222,13 +239,22 @@ export function ScoreCard({
     <View style={styles.resultHero}>
       <Text style={styles.resultLabel}>{label}</Text>
       <View style={styles.resultScoreRow}>
-        <AnimatedNumber value={score} style={styles.resultBig} />
-        <Text style={styles.resultPercent}>%</Text>
+        {points ? (
+          <>
+            <Text style={styles.resultBig}>{points.earned}</Text>
+            <Text style={styles.resultPercent}> / {points.points}</Text>
+          </>
+        ) : (
+          <>
+            <AnimatedNumber value={score} style={styles.resultBig} />
+            <Text style={styles.resultPercent}>%</Text>
+          </>
+        )}
       </View>
       <View style={styles.statRow}>
         {[
           ["答對", String(correct)],
-          ["答錯", String(total - correct)],
+          ["答錯", String(total - correct - waiting)],
           ["標星", String(marked)],
           ["用時", time],
         ].map(([name, value]) => (
@@ -248,35 +274,39 @@ type ReviewFilter = "missed" | "starred" | "all";
 /**
  * Going back over a round: what was missed, what was starred, or every step.
  * `partial` says the round kept only some of its cards (see `fitRecord`), so
- * "every step" would not be every step.
+ * "every step" would not be every step. Without `written`, answers scored
+ * elsewhere on the page are left out.
  */
 export function RoundReview({
   items,
   choices,
   marked,
   partial = false,
+  written = true,
 }: {
   items: PracticeItem[];
   choices: (Choice | null)[][];
   marked: string[];
   partial?: boolean;
+  written?: boolean;
 }) {
   const { words } = useContext(MarksContext);
   const steps = useMemo(
     () =>
-      items.flatMap((item, index) =>
-        (item.steps as (Step | CustomStep)[]).map((step, at) => ({
-          item,
-          step,
-          key: `${index}-${at}`,
-          at,
-          choice: choices[index]?.[at],
-        })),
-      ),
-    [items, choices],
+      items
+        .flatMap((item, index) =>
+          (item.steps as (Step | CustomStep)[]).map((step, at) => ({
+            item,
+            step,
+            key: `${index}-${at}`,
+            choice: choices[index]?.[at],
+          })),
+        )
+        .filter((entry) => written || !isWritten(entry.choice)),
+    [items, choices, written],
   );
   const missed = useMemo(
-    () => steps.filter((entry) => !isRight(entry.step, entry.choice)),
+    () => steps.filter((entry) => !isUnscored(entry.choice) && !isRight(entry.step, entry.choice)),
     [steps],
   );
   const [filter, setFilter] = useState<ReviewFilter>(
@@ -315,8 +345,8 @@ export function RoundReview({
         </View>
       ) : (
         <View style={styles.reviewList}>
-          {shown.map(({ item, step, key, at, choice }) => (
-            <ReviewCard key={key} item={item} step={step} at={at} choice={choice} />
+          {shown.map(({ item, step, key, choice }) => (
+            <ReviewCard key={key} item={item} step={step} choice={choice} />
           ))}
         </View>
       )}
@@ -327,32 +357,36 @@ export function RoundReview({
 function ReviewCard({
   item,
   step,
-  at,
   choice,
 }: {
   item: PracticeItem;
   step: Step | CustomStep;
-  at: number;
   choice: Choice | null | undefined;
 }) {
   const right = isRight(step, choice);
   const answer = rightAnswerText(step);
   const word = promptWord(item, step);
-  const wordTask = item.kind === "meaning" || item.kind === "reverse";
-  const title = wordTask ? item.word : step.prompt || `${kindLabel(item)} 第 ${at + 1} 格`;
+  const wordTask = isWordItem(item);
+  const title = wordTask
+    ? item.word
+    : step.prompt ||
+      ("blank" in step && step.blank ? `${kindLabel(item)} 第 ${step.blank} 格` : kindLabel(item));
   const answered = answeredText(step, choice);
   const picked = pickedGloss(step, choice);
   const explained = hasExplanation(item, step, choice);
   const [open, setOpen] = useState(!right);
+  const written = isWritten(choice);
+  const waiting = isUnscored(choice);
 
   return (
     <Animated.View layout={glide} style={styles.reviewCard}>
       <View style={styles.reviewTop}>
         <SymbolView
-          name={right ? "checkmark" : "xmark"}
+          accessibilityLabel={waiting ? "還沒評分" : right ? "答對" : "答錯"}
+          name={waiting ? "circle" : right ? "checkmark" : "xmark"}
           size={16}
           weight="bold"
-          tintColor={right ? colors.positiveInk : colors.dangerInk}
+          tintColor={waiting ? colors.inkFaint : right ? colors.positiveInk : colors.dangerInk}
           style={styles.reviewMark}
         />
         <PressableScale
@@ -382,7 +416,12 @@ function ReviewCard({
         >
           {wordTask ? item.sense.meaning : answer}
         </Text>
-        {!right ? (
+        {written ? (
+          <>
+            <Text style={[styles.reviewWritten, hasLatin(answered) && latin.medium]}>{answered}</Text>
+            <AgentFeedback value={choice} />
+          </>
+        ) : !right ? (
           <Text style={styles.reviewWrong}>
             你的答案：
             <Text style={hasLatin(answered) ? latin.semibold : undefined}>{answered}</Text>
@@ -475,6 +514,16 @@ const styles = StyleSheet.create({
   reviewDetail: { paddingLeft: 26, gap: 4 },
   reviewAnswer: { fontSize: 15, fontWeight: "500", color: colors.ink },
   reviewAnswerRight: { color: colors.positiveInk, fontWeight: "600" },
+  reviewWritten: { ...type.body, color: colors.inkMuted },
+  agentFeedback: {
+    ...type.body,
+    color: colors.ink,
+    padding: 12,
+    borderRadius: radius.tile,
+    borderCurve: "continuous",
+    overflow: "hidden",
+    backgroundColor: colors.accentSoft,
+  },
   reviewWrong: { ...type.hint, color: colors.dangerInk },
   reviewGloss: { color: colors.inkMuted },
   reviewExpWrap: {

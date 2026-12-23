@@ -1,17 +1,13 @@
 // Synced from the lexiro web repo by scripts/sync-core.mjs; edit there, not here.
 import { z } from "zod";
-import { QUESTION_KINDS } from "./formats";
+import { COMPOSED_KINDS } from "./formats";
+import { DEFAULT_PREFS, RELATION_KINDS, SET_HUES, SET_ICONS, type RelationKind } from "./values";
 import { normalizePos, type Example } from "./words";
 
 const id = z.string().trim().min(1).max(80);
 const text = (max: number) => z.string().trim().min(1).max(max);
 const optionalText = (max: number) =>
   z.string().trim().max(max).optional().transform((value) => value || undefined);
-
-export const SET_HUES = ["rose", "amber", "mint", "sky", "violet"] as const;
-export const SET_ICONS = ["books", "graduation-cap", "briefcase", "bookmark-simple", "airplane-tilt", "newspaper"] as const;
-export type SetHue = (typeof SET_HUES)[number];
-export type SetIcon = (typeof SET_ICONS)[number];
 
 export const folderInput = z.strictObject({
   name: text(80),
@@ -51,9 +47,6 @@ export const exampleInput = z.union([
   }).transform(({ en, zh }): Example => (zh ? { en, zh } : { en })),
 ]);
 export type ExampleInput = z.input<typeof exampleInput>;
-
-export const RELATION_KINDS = ["phrase", "derivative", "synonym", "antonym"] as const;
-export type RelationKind = (typeof RELATION_KINDS)[number];
 
 export const relationInput = z.strictObject({
   id: id.optional(),
@@ -141,7 +134,7 @@ const customBase = {
   senseId: id,
   explanation: optionalText(4000),
 };
-/** One 自由題型 item; `mode` says how it is answered and graded. */
+/** One item of a composed question; `mode` says how it is answered and graded. */
 export const customItem = z.discriminatedUnion("mode", [
   z.strictObject({ ...customBase, mode: z.literal("single"), options: z.array(text(500)).min(2).max(6), answer: z.number().int().nonnegative(), whyWrong }),
   /** Right only when exactly the `answers` are picked. */
@@ -152,6 +145,12 @@ export const customItem = z.discriminatedUnion("mode", [
   z.strictObject({ ...customBase, mode: z.literal("order"), pieces: z.array(text(500)).min(2).max(10) }),
   /** Right pairs; practice shuffles the right column. */
   z.strictObject({ ...customBase, mode: z.literal("match"), pairs: z.array(z.tuple([text(300), text(300)])).min(2).max(8) }),
+  /** A text cut into `segments`; right when the learner taps the wrong one. `fix` is how it should read. */
+  z.strictObject({ ...customBase, mode: z.literal("spot"), segments: z.array(text(300)).min(2).max(10), answer: z.number().int().nonnegative(), fix: optionalText(300) }),
+  /** Each entry goes into the group its number names. */
+  z.strictObject({ ...customBase, mode: z.literal("sort"), groups: z.array(text(60)).min(2).max(4), entries: z.array(z.strictObject({ text: text(200), group: z.number().int().nonnegative() })).min(2).max(12) }),
+  /** Free writing. The learner compares it with `reference` and `rubric` and scores it. */
+  z.strictObject({ ...customBase, mode: z.literal("write"), reference: z.array(text(4000)).min(1).max(5), rubric: z.array(text(300)).max(8).optional(), minWords: z.number().int().min(1).max(400).optional() }),
 ]);
 
 export const questionInput = z.discriminatedUnion("kind", [
@@ -168,7 +167,7 @@ export const questionInput = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     id: id.optional(),
-    kind: z.enum(QUESTION_KINDS.filter((kind) => kind !== "vocabulary") as ["cloze", "wordBank", "discourse", "reading"]),
+    kind: z.enum(["cloze", "wordBank", "discourse", "reading"]),
     difficulty,
     title: optionalText(300),
     passage: text(20000),
@@ -179,10 +178,11 @@ export const questionInput = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     id: id.optional(),
-    kind: z.literal("custom"),
+    kind: z.enum(COMPOSED_KINDS),
     difficulty,
-    /** The Agent's own name for the format, shown on the question. */
-    label: text(40),
+    /** The Agent's own name for the format, shown on the question; `custom` needs one. */
+    label: optionalText(40),
+    title: optionalText(300),
     /** How to answer, shown above the items. */
     instructions: optionalText(300),
     passage: optionalText(20000),
@@ -195,10 +195,10 @@ type ParsedQuestion = z.output<typeof questionInput>;
 type Stored<T> = T & { id: string; setId: string; createdAt: string; updatedAt: string };
 export type VocabularyQuestion = Stored<Extract<ParsedQuestion, { kind: "vocabulary" }>>;
 export type PassageItem = Omit<z.output<typeof item>, "id"> & { id: string };
-export type PassageQuestion = Stored<Omit<Exclude<ParsedQuestion, { kind: "vocabulary" | "custom" }>, "items"> & { items: PassageItem[] }>;
+export type PassageQuestion = Stored<Omit<Extract<ParsedQuestion, { kind: "cloze" | "wordBank" | "discourse" | "reading" }>, "items"> & { items: PassageItem[] }>;
 export type CustomItem = z.output<typeof customItem> & { id: string };
-export type CustomQuestion = Stored<Omit<Extract<ParsedQuestion, { kind: "custom" }>, "items"> & { items: CustomItem[] }>;
-export type Question = VocabularyQuestion | PassageQuestion | CustomQuestion;
+export type ComposedQuestion = Stored<Omit<Exclude<ParsedQuestion, { kind: "vocabulary" | "cloze" | "wordBank" | "discourse" | "reading" }>, "items"> & { items: CustomItem[] }>;
+export type Question = VocabularyQuestion | PassageQuestion | ComposedQuestion;
 
 /** Every sense a question practises. */
 export function questionSenseIds(question: Pick<Question, "kind"> & ({ senseId: string } | { items: { senseId: string }[] })): string[] {
@@ -207,15 +207,18 @@ export function questionSenseIds(question: Pick<Question, "kind"> & ({ senseId: 
 
 export const prefsInput = z.strictObject({
   /** Questions per practice round. */
-  practiceSize: z.number().int().min(5).max(100).default(20),
+  practiceSize: z.number().int().min(5).max(100).default(DEFAULT_PREFS.practiceSize),
   /** Show the Chinese meaning under each word in a set's list. */
-  showMeanings: z.boolean().default(true),
-  theme: z.enum(["system", "light", "dark"]).default("system"),
+  showMeanings: z.boolean().default(DEFAULT_PREFS.showMeanings),
+  theme: z.enum(["system", "light", "dark"]).default(DEFAULT_PREFS.theme),
+  /** When a passage shows its answers: once it is filled, or blank by blank. */
+  passageCheck: z.enum(["whole", "each"]).default(DEFAULT_PREFS.passageCheck),
+  /** Go on by itself after a right answer. */
+  autoNext: z.boolean().default(DEFAULT_PREFS.autoNext),
+  /** What the learner wants from question writing, in their own words; an Agent reads it before asking. */
+  agentNote: z.string().trim().max(500).default(DEFAULT_PREFS.agentNote),
 });
 export type Prefs = z.output<typeof prefsInput>;
-
-
-
 /** GET /library: every folder and set, without their words. */
 export interface LibraryIndex {
   revision: number;

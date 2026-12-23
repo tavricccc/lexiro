@@ -7,27 +7,14 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
  */
 const PREFIX = "idb:";
 
-export async function get<T = unknown>(key: string): Promise<T | undefined> {
-  const raw = await AsyncStorage.getItem(PREFIX + key);
-  return raw === null ? undefined : (JSON.parse(raw) as T);
-}
-
 export async function getMany<T = unknown>(names: string[]): Promise<(T | undefined)[]> {
   if (!names.length) return [];
   const pairs = await AsyncStorage.multiGet(names.map((key) => PREFIX + key));
   return pairs.map(([, raw]) => (raw === null ? undefined : (JSON.parse(raw) as T)));
 }
 
-export async function set(key: string, value: unknown): Promise<void> {
-  await AsyncStorage.setItem(PREFIX + key, JSON.stringify(value));
-}
-
 export async function setMany(entries: [string, unknown][]): Promise<void> {
   await AsyncStorage.multiSet(entries.map(([key, value]) => [PREFIX + key, JSON.stringify(value)]));
-}
-
-export async function del(key: string): Promise<void> {
-  await AsyncStorage.removeItem(PREFIX + key);
 }
 
 export async function delMany(keys: string[]): Promise<void> {

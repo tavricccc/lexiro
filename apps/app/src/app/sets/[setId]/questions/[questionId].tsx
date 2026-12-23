@@ -3,11 +3,13 @@ import { SymbolView } from "expo-symbols";
 import { useState } from "react";
 import { Alert, StyleSheet, Text, View } from "react-native";
 
+import { DescriptionPoints } from "@/components/ui/description-points";
 import { Chip, EmptyState, Loaded, Panel, Screen } from "@/components/ui/layout";
 import {
+  isComposed,
   itemOptions,
+  type ComposedQuestion,
   type CustomItem,
-  type CustomQuestion,
   type Question,
   type SetContent,
 } from "@/core/contract";
@@ -35,9 +37,7 @@ export default function QuestionPreviewScreen() {
 
   const question = content.data?.questions.find((entry) => entry.id === questionId);
   const title = question
-    ? question.kind === "custom"
-      ? question.label
-      : KIND_LABELS[question.kind]
+    ? (isComposed(question) && question.label) || KIND_LABELS[question.kind]
     : "題目";
 
   const confirmDelete = () => {
@@ -177,6 +177,52 @@ function CustomAnswerPreview({ item }: { item: CustomItem }) {
           ))}
         </View>
       );
+    case "spot":
+      return (
+        <>
+          <Text style={styles.prompt}>
+            {item.segments.map((segment, index) => (
+              <Text key={index}>
+                <Text style={index === item.answer && styles.mistake}>{segment}</Text>{" "}
+              </Text>
+            ))}
+          </Text>
+          {item.fix ? (
+            <View style={styles.chipWrap}>
+              <Chip label={item.fix} tone="positive" latinFont />
+            </View>
+          ) : null}
+        </>
+      );
+    case "sort":
+      return (
+        <View style={styles.optionList}>
+          {item.groups.map((group, index) => (
+            <View key={index} style={styles.optionRow}>
+              <Text style={styles.subLabel}>{group}</Text>
+              <Text style={styles.matchText}>
+                {item.entries
+                  .filter((entry) => entry.group === index)
+                  .map((entry) => entry.text)
+                  .join("、")}
+              </Text>
+            </View>
+          ))}
+        </View>
+      );
+    case "write":
+      return (
+        <View style={styles.optionList}>
+          {item.reference.map((text, index) => (
+            <View key={index} style={[styles.optionRow, styles.optionRight]}>
+              <Text selectable style={styles.written}>
+                {text}
+              </Text>
+            </View>
+          ))}
+          {item.rubric?.length ? <DescriptionPoints points={item.rubric} /> : null}
+        </View>
+      );
   }
 }
 
@@ -184,13 +230,14 @@ function CustomPreview({
   question,
   words,
 }: {
-  question: CustomQuestion;
+  question: ComposedQuestion;
   words: Map<string, string>;
 }) {
   return (
     <>
-      {question.instructions || question.passage ? (
+      {question.title || question.instructions || question.passage ? (
         <Panel>
+          {question.title ? <Text style={styles.passageTitle}>{question.title}</Text> : null}
           {question.instructions ? <Text style={styles.muted}>{question.instructions}</Text> : null}
           {question.passage ? <Text style={styles.passage}>{question.passage}</Text> : null}
         </Panel>
@@ -222,7 +269,7 @@ function QuestionBody({ question, content }: { question: Question; content: SetC
     ),
   );
 
-  if (question.kind === "custom") return <CustomPreview question={question} words={words} />;
+  if (isComposed(question)) return <CustomPreview question={question} words={words} />;
 
   if (question.kind === "vocabulary") {
     return (
@@ -347,5 +394,7 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   matchText: { ...latin.medium, fontSize: 14, color: colors.ink, flex: 1 },
+  written: { ...latin.medium, fontSize: 16, lineHeight: 24, color: colors.ink },
+  mistake: { color: colors.dangerInk, backgroundColor: colors.dangerSoft },
   matchArrow: { color: colors.inkFaint },
 });

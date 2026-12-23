@@ -97,10 +97,27 @@ export function useScrollMore({
     view.current?.scrollTo({ y: Math.max(start, content + end - height), animated: true });
   }, [start, end]);
 
+  /** Where the view stands and how far it goes, read when needed. */
+  const position = useCallback(() => {
+    const { offset, height, content } = metrics.current;
+    return { offset: offset ?? start, height, end: Math.max(start, content + end - height) };
+  }, [start, end]);
+  /** Brings a stretch of the content to the middle of the view. */
+  const scrollToMiddle = useCallback(
+    (top: number, size: number) => {
+      const { height, end } = position();
+      const y = Math.min(end, Math.max(start, top + size / 2 - height / 2));
+      view.current?.scrollTo({ y, animated: true });
+    },
+    [position, start],
+  );
+
   return {
     more,
     height,
+    position,
     scrollToEnd,
+    scrollToMiddle,
     scrollProps: {
       ref,
       onScroll: handleScroll,

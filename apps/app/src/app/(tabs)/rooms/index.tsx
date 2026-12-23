@@ -8,10 +8,9 @@ import { Button } from "@/components/ui/button";
 import { KeyboardScreen, Panel } from "@/components/ui/layout";
 import { InputRow, ListGroup, ListRow, PickerRow } from "@/components/ui/list";
 import { Segmented } from "@/components/ui/segmented";
-import type { PracticeTask } from "@/core/contract";
 import { TASK_LABELS } from "@/core/domain/labels";
 import { availableTasks, buildRound } from "@/core/domain/practice";
-import { ROOM_CODE, roomQuestions } from "@/core/domain/room";
+import { isRoomTask, ROOM_CODE, roomQuestions, type RoomTask } from "@/core/domain/room";
 import { api, errorMessage } from "@/data/api";
 import { useAuth } from "@/data/auth";
 import { useLearning } from "@/data/learning";
@@ -117,10 +116,10 @@ function HostForm({ defaultName, online }: { defaultName: string; online: boolea
   const content = useSet(chosen);
 
   const tasks = useMemo(
-    () => (content.data ? availableTasks([content.data]).filter((task) => task !== "custom") : []),
+    () => (content.data ? availableTasks([content.data]).filter(isRoomTask) : []),
     [content.data],
   );
-  const [task, setTask] = useState<Exclude<PracticeTask, "custom"> | "">("");
+  const [task, setTask] = useState<RoomTask | "">("");
   const picked = task && tasks.includes(task) ? task : tasks[0];
   const [amount, setAmount] = useState<string>("10");
   const [seconds, setSeconds] = useState<Seconds>("auto");
@@ -199,7 +198,7 @@ function HostForm({ defaultName, online }: { defaultName: string; online: boolea
             icon="list.bullet.rectangle"
             value={picked ?? ""}
             options={tasks.map((value) => ({ value, label: TASK_LABELS[value] }))}
-            onChange={(next) => setTask(next as Exclude<PracticeTask, "custom">)}
+            onChange={(next) => setTask(next as RoomTask)}
           />
         ) : (
           <ListRow title="題型" detail="讀取中…" />

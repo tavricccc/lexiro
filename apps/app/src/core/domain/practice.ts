@@ -1,7 +1,12 @@
 // Synced from the lexiro web repo by scripts/sync-core.mjs; edit there, not here.
-import { customStep, type CustomStep } from "./custom";
+import { customStep, matchColumns, type CustomStep } from "./custom";
 import {
+  COMPOSED_KINDS,
+  QUESTION_KINDS,
+  WORD_TASKS,
+  isComposed,
   itemOptions,
+  normalizeExample,
   normalizeWord,
   type Learning,
   type PassageItem,
@@ -13,34 +18,30 @@ import {
   type RelationKind,
   type Sense,
   type SetContent,
+  type Step,
   type VocabularyQuestion,
-  type CustomQuestion,
+  type ComposedKind,
+  type WordTask,
 } from "@/core/contract";
 
-/** One choice to make: a prompt, its options and the right one. */
-export interface Step {
-  /** What to ask, already filled for display. */
-  prompt: string;
-  options: string[];
-  answer: number;
-  senseId: string;
-  wordId: string;
-  /** For a passage: the blank this step fills (1-based), or none for reading. */
-  blank?: number;
-  explanation?: string;
-  whyWrong?: Record<string, string>;
-  /** Per option, shown once answered: the word a meaning belongs to, or a word's meaning. */
-  glosses?: (string | undefined)[];
-  /** Per option, the part of speech of the word behind it, when known. */
-  poses?: (string | undefined)[];
-}
+export type { Step };
 
 /** One card of a round: a word task, a sentence question, or a passage with several steps. */
 export type PracticeItem =
   | { kind: "meaning" | "reverse"; word: string; sense: Sense; steps: [Step] }
+  | { kind: "listening" | "context"; word: string; sense: Sense; steps: [Step] }
+  | { kind: "spelling"; word: string; sense: Sense; steps: [CustomStep] }
+  /** Several words to pair with their meanings. */
+  | { kind: "match"; steps: [CustomStep] }
   | { kind: "vocabulary"; questionId: string; steps: [Step] }
   | { kind: Exclude<QuestionKind, "vocabulary">; questionId: string; title?: string; passage: string; bank?: string[]; steps: Step[] }
-  | { kind: "custom"; questionId: string; label: string; instructions?: string; passage?: string; steps: CustomStep[] };
+  | { kind: ComposedKind; questionId: string; label?: string; title?: string; instructions?: string; passage?: string; steps: CustomStep[] };
+
+export type WordItem = Extract<PracticeItem, { word: string }>;
+export type PassageCard = Extract<PracticeItem, { kind: Exclude<QuestionKind, "vocabulary"> }>;
+export type ComposedCard = Extract<PracticeItem, { kind: ComposedKind }>;
+/** A card about one word of a set. */
+export const isWordItem = (item: PracticeItem): item is WordItem => "word" in item;
 
 export type Focus = "all" | "weak" | "starred";
 
@@ -115,7 +116,7 @@ function poolOf(contents: SetContent[], focus: Focus, learning: Learning, random
  * never repeat it or name another meaning of the same word, and the same part
  * of speech is preferred, so the right answer is never ambiguous.
  */
-function wordStep(kind: "meaning" | "reverse", entry: Entry, all: Entry[], random: () => number): Step | null {
+function optionStep(kind: "meaning" | "reverse", entry: Entry, all: Entry[], random: () => number): Step | null {
   const { wordId, word, ownMeanings, sense } = entry;
   const norm = normalizeWord(word);
   let right: string, rightGloss: string, candidates: { text: string; gloss: string; pos: string; samePos: boolean }[];
@@ -159,6 +160,71 @@ function wordStep(kind: "meaning" | "reverse", entry: Entry, all: Entry[], rando
   };
 }
 
+/** Words a match card pairs, and the fewest worth pairing. */
+const MATCH_SIZE = 5;
+const MATCH_MIN = 3;
+
+/** The first example that uses the word as it is spelled, and the sentence with it cut out. */
+function contextOf({ word, sense }: Entry): { prompt: string; zh?: string } | null {
+  const pattern = new RegExp(`(?<![A-Za-z'’-])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z'’-])`, "i");
+  for (const example of sense.examples) {
+    const { en, zh } = normalizeExample(example);
+    if (pattern.test(en)) return { prompt: en.replace(pattern, "_____"), zh };
+  }
+  return null;
+}
+
+/** A card that asks one word this way, or null when the word does not allow it. */
+function wordCard(task: Exclude<WordTask, "match">, entry: Entry, all: Entry[], random: () => number): PracticeItem | null {
+  const { word, sense, wordId } = entry;
+  switch (task) {
+    case "spelling":
+      return { kind: task, word, sense, steps: [{ mode: "input", prompt: sense.meaning, accepted: [word], senseId: sense.id, wordId }] };
+    case "context": {
+      const context = contextOf(entry);
+      const step = context && optionStep("reverse", entry, all, random);
+      return context && step ? { kind: task, word, sense, steps: [{ ...step, prompt: context.prompt, hint: context.zh ?? sense.meaning }] } : null;
+    }
+    default: {
+      const step = optionStep(task === "reverse" ? "reverse" : "meaning", entry, all, random);
+      return step ? { kind: task, word, sense, steps: [step] } : null;
+    }
+  }
+}
+
+function matchCard(entries: Entry[], random: () => number): PracticeItem {
+  const pairs = entries.map(({ word, sense }) => [word, sense.meaning] as const);
+  return { kind: "match", steps: [{ ...matchColumns(pairs, random), prompt: "", senseId: entries[0].sense.id, wordId: entries[0].wordId, senses: entries.map(({ sense, wordId }) => ({ senseId: sense.id, wordId })) }] };
+}
+
+interface Deal { task: WordTask; entries: Entry[] }
+
+/** Deals the pool out to the word tasks in turn, one card each; every sense goes into one card. */
+function* wordDeals(pool: Entry[], tasks: WordTask[]): Generator<Deal> {
+  const single = tasks.filter((task) => task !== "match");
+  const dealt = new Set<number>();
+  let at = 0;
+  const skip = () => { while (dealt.has(at)) at += 1; return at < pool.length; };
+  for (let turn = 0; skip(); turn++) {
+    const task = tasks[turn % tasks.length];
+    // Neither side of a match card may repeat.
+    const picked: number[] = [];
+    if (task === "match") {
+      for (let index = at; index < pool.length && picked.length < MATCH_SIZE; index++) {
+        if (dealt.has(index)) continue;
+        const entry = pool[index];
+        if (picked.every((other) => normalizeWord(pool[other].word) !== normalizeWord(entry.word) && pool[other].sense.meaning !== entry.sense.meaning)) picked.push(index);
+      }
+    }
+    if (picked.length < MATCH_MIN) {
+      if (!single.length) return;
+      picked.splice(0, picked.length, at);
+    }
+    for (const index of picked) dealt.add(index);
+    yield { task: picked.length > 1 ? "match" : task === "match" ? single[0] : task, entries: picked.map((index) => pool[index]) };
+  }
+}
+
 /** A word's meanings and part of speech in the chosen sets, for glossing the options of a question. */
 const meaningsOf = (contents: SetContent[]) => {
   const byWord = new Map<string, { meaning: string; pos?: string }>();
@@ -186,14 +252,14 @@ const wordOf = (contents: SetContent[]) => {
 };
 
 function questionItem(question: Question, wordIds: Map<string, string>, gloss: (options: string[]) => Pick<Step, "glosses" | "poses">, random: () => number): PracticeItem | null {
-  if (question.kind === "custom") {
-    const q = question as CustomQuestion;
+  if (isComposed(question)) {
+    const q = question;
     const steps = q.items.map((item) => {
       const wordId = wordIds.get(item.senseId);
       return wordId ? customStep(item, wordId, random) : null;
     });
     if (steps.some((step) => !step)) return null;
-    return { kind: "custom", questionId: q.id, label: q.label, instructions: q.instructions, passage: q.passage, steps: steps as CustomStep[] };
+    return { kind: q.kind, questionId: q.id, label: q.label, title: q.title, instructions: q.instructions, passage: q.passage, steps: steps as CustomStep[] };
   }
   if (question.kind === "vocabulary") {
     const q = question as VocabularyQuestion;
@@ -211,17 +277,16 @@ function questionItem(question: Question, wordIds: Map<string, string>, gloss: (
   return { kind: q.kind, questionId: q.id, title: q.title, passage: q.passage, bank: q.bank, steps: steps as Step[] };
 }
 
-/** The tasks the chosen sets can offer: word tasks need four meanings, question kinds need a question. */
+/** The tasks the chosen sets can offer: word tasks need enough words, question kinds need a question. */
 export function availableTasks(contents: SetContent[]): PracticeTask[] {
   const words = contents.reduce((sum, content) => sum + content.words.length, 0);
   const kinds = new Set(contents.flatMap((content) => content.questions.map((question) => question.kind)));
-  return [
-    ...(words >= 2 ? (["meaning", "reverse"] as const) : []),
-    ...(["vocabulary", "cloze", "wordBank", "discourse", "reading", "custom"] as const).filter((kind) => kinds.has(kind)),
-  ];
+  const context = words >= 2 && entriesOf(contents, "all", false).some((entry) => contextOf(entry));
+  const enough: Record<WordTask, boolean> = { meaning: words >= 2, reverse: words >= 2, listening: words >= 2, spelling: words >= 1, context, match: words >= MATCH_MIN };
+  return [...WORD_TASKS.filter((task) => enough[task]), ...[...QUESTION_KINDS, ...COMPOSED_KINDS].filter((kind) => kinds.has(kind))];
 }
 
-const WORD_TASKS = new Set<PracticeTask>(["meaning", "reverse"]);
+const isWordTask = (task: PracticeTask): task is WordTask => (WORD_TASKS as readonly string[]).includes(task);
 const sensesOf = (question: Question) => ("items" in question ? question.items.map((item) => item.senseId) : [question.senseId]);
 
 /**
@@ -235,12 +300,12 @@ function sources({ contents, tasks, focus, learning, includeRelations = false, r
   const wordIds = wordOf(contents);
   // Questions follow the pool's order through their first sense, so "weak" reaches them too.
   const first = (question: Question) => Math.min(...sensesOf(question).map((id) => order.get(id) ?? Infinity));
-  const questions = tasks.filter((task) => !WORD_TASKS.has(task)).map((task) => shuffle(
+  const questions = tasks.filter((task) => !isWordTask(task)).map((task) => shuffle(
     contents.flatMap((content) => content.questions).filter((question) =>
       question.kind === task && sensesOf(question).some((id) => inPool.has(id)) && sensesOf(question).every((id) => wordIds.has(id))),
     random,
   ).sort((a, b) => first(a) - first(b)));
-  return { pool, wordTasks: tasks.filter((task) => WORD_TASKS.has(task)), questions, wordIds };
+  return { pool, wordTasks: tasks.filter(isWordTask), questions, wordIds };
 }
 
 /**
@@ -249,7 +314,8 @@ function sources({ contents, tasks, focus, learning, includeRelations = false, r
  */
 export function roundCapacity(options: Omit<RoundOptions, "amount" | "random">): number {
   const { pool, wordTasks, questions } = sources({ ...options, random: () => 0 });
-  return (wordTasks.length ? pool.length : 0) + questions.reduce((sum, lane) => sum + lane.length, 0);
+  const cards = !wordTasks.length ? 0 : wordTasks.includes("match") ? [...wordDeals(pool, wordTasks)].length : pool.length;
+  return cards + questions.reduce((sum, lane) => sum + lane.length, 0);
 }
 
 /**
@@ -264,13 +330,17 @@ export function buildRound({ contents, tasks, amount, focus, learning, includeRe
   const { pool, wordTasks, questions, wordIds } = sources({ contents, tasks, focus, learning, includeRelations, random });
   const all = entriesOf(contents, "all", includeRelations);
   const gloss = meaningsOf(contents);
-  // The pool is dealt out to the word tasks in turn; a task that cannot ask a sense hands it to another.
-  function* wordLane(lane: number): Generator<PracticeItem> {
-    for (let at = lane; at < pool.length; at += wordTasks.length) {
-      const entry = pool[at];
-      for (const task of [...wordTasks.slice(lane), ...wordTasks.slice(0, lane)] as ("meaning" | "reverse")[]) {
-        const step = wordStep(task, entry, all, random);
-        if (step) { yield { kind: task, word: entry.word, sense: entry.sense, steps: [step] }; break; }
+  // Every word task draws from the same deals; a task that cannot ask a sense hands it to another.
+  const deals = wordTasks.length ? wordDeals(pool, wordTasks) : null;
+  const single = wordTasks.filter((task) => task !== "match");
+  function* wordLane(): Generator<PracticeItem> {
+    for (let deal = deals!.next(); !deal.done; deal = deals!.next()) {
+      const { task, entries } = deal.value;
+      if (task === "match") { yield matchCard(entries, random); continue; }
+      const from = single.indexOf(task);
+      for (const other of [...single.slice(from), ...single.slice(0, from)]) {
+        const card = wordCard(other, entries[0], all, random);
+        if (card) { yield card; break; }
       }
     }
   }
@@ -280,7 +350,7 @@ export function buildRound({ contents, tasks, amount, focus, learning, includeRe
       if (item) yield item;
     }
   }
-  const lanes = [...wordTasks.map((_, lane) => wordLane(lane)), ...questions.map(questionLane)];
+  const lanes = [...wordTasks.map(() => wordLane()), ...questions.map(questionLane)];
   const round: PracticeItem[] = [];
   const waiting: PracticeItem[] = [];
   const asked = new Set<string>();
@@ -291,7 +361,7 @@ export function buildRound({ contents, tasks, amount, focus, learning, includeRe
       if (done.has(index) || round.length >= amount) return;
       const next = lane.next();
       if (next.done) { done.add(index); open -= 1; return; }
-      const senses = (next.value.steps as { senseId: string }[]).map((step) => step.senseId);
+      const senses = (next.value.steps as (Step | CustomStep)[]).flatMap((step) => ("senses" in step && step.senses ? step.senses.map((sense) => sense.senseId) : [step.senseId]));
       if (senses.every((id) => asked.has(id))) { waiting.push(next.value); return; }
       round.push(next.value);
       for (const id of senses) asked.add(id);

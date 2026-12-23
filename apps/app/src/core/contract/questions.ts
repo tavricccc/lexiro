@@ -2,6 +2,7 @@
 import {
   blankNumbers,
   countEnglishWords,
+  isComposed,
   LENGTH_RANGES,
   PASSAGE_SPECS,
   READING_ITEMS,
@@ -57,7 +58,15 @@ export function checkQuestion(value: unknown, senses: ReadonlyMap<string, string
         fail(field, "invalid_why_wrong", `whyWrong key "${key}" is not a wrong option`);
   };
 
-  if (input.kind === "custom") {
+  if (isComposed(input)) {
+    const modes = new Set(input.items.map((entry) => entry.mode));
+    if (input.kind === "custom" && !input.label) fail("label", "missing_label", "A custom question names its format in label");
+    if (input.kind === "mixed") {
+      if (!input.passage) fail("passage", "missing_passage", "A mixed question is asked about a passage");
+      if (input.items.length < 2 || modes.size < 2) fail("items", "item_modes", "A mixed question has 2 or more items that are answered in at least two ways");
+    }
+    if ((input.kind === "translation" || input.kind === "writing") && (modes.size !== 1 || !modes.has("write"))) fail("items", "item_modes", `Items of ${input.kind} use mode write`);
+    if (input.kind === "writing" && input.items.length !== 1) fail("items", "item_count", "A writing question has one item");
     const items: CustomItem[] = input.items.map((entry, index) => {
       const field = `items.${index}`;
       sense(`${field}.senseId`, entry.senseId);
@@ -84,6 +93,16 @@ export function checkQuestion(value: unknown, senses: ReadonlyMap<string, string
         case "match":
           if (!distinct(entry.pairs.map(([left]) => left))) fail(`${field}.pairs`, "duplicate_pair", "Left sides must differ");
           if (!distinct(entry.pairs.map(([, right]) => right))) fail(`${field}.pairs`, "duplicate_pair", "Right sides must differ");
+          break;
+        case "spot":
+          if (entry.answer >= entry.segments.length) fail(`${field}.answer`, "answer_range", "The answer is not one of the segments");
+          break;
+        case "sort":
+          if (!distinct(entry.groups)) fail(`${field}.groups`, "duplicate_group", "Groups must differ");
+          if (!distinct(entry.entries.map((one) => one.text))) fail(`${field}.entries`, "duplicate_entry", "Entries must differ");
+          if (entry.entries.some((one) => one.group >= entry.groups.length)) fail(`${field}.entries`, "group_range", "Every entry must name one of the groups");
+          break;
+        case "write":
           break;
       }
       return { ...entry, id: entry.id ?? newId("item") };

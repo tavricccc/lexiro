@@ -28,7 +28,10 @@ export default function RoundScreen() {
   const { record, loading, error, retry } = useRound(roundId);
   const names = useSetNames();
   const words = useSetWords(record?.setIds ?? []);
-  const missed = useMemo(() => (record ? result(record).missed : []), [record]);
+  const { missed, waiting } = useMemo(
+    () => result(record ?? { items: [], choices: [] }),
+    [record],
+  );
   // Starring here stars the word in its set; a word from outside the sets shows as it was marked.
   const marks = useMemo(
     () => ({ words, marked: record?.marked ?? [] }),
@@ -108,6 +111,7 @@ export default function RoundScreen() {
             label={record.tasks.map((task) => TASK_LABELS[task]).join("、")}
             total={record.total}
             correct={record.correct}
+            waiting={waiting}
             marked={record.marked.length}
             time={duration(record.startedAt, record.endedAt)}
           >

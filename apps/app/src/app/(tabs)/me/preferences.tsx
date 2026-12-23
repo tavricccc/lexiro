@@ -59,10 +59,29 @@ export default function PreferencesScreen() {
                 }}
                 options={SIZES.map((size) => ({ value: size, label: `${size} 題` }))}
               />
-              <Text style={styles.footer}>
-                從練習頁開始時預設的題數，開始前仍可調整。
-              </Text>
             </View>
+
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>整篇文章的題目</Text>
+              <Segmented<Prefs["passageCheck"]>
+                disabled={!online}
+                value={value.passageCheck}
+                onChange={(passageCheck) => save({ passageCheck })}
+                options={[
+                  { value: "whole", label: "寫完再對" },
+                  { value: "each", label: "一格一對" },
+                ]}
+              />
+            </View>
+
+            <ListGroup title="練習">
+              <SwitchRow
+                title="答對自動跳下一題"
+                value={value.autoNext}
+                disabled={!online}
+                onValueChange={(autoNext) => save({ autoNext })}
+              />
+            </ListGroup>
 
             <ListGroup title="單字集">
               <SwitchRow
@@ -90,5 +109,4 @@ const styles = StyleSheet.create({
     color: colors.inkMuted,
     paddingHorizontal: 4,
   },
-  footer: { ...type.hint, color: colors.inkMuted, paddingHorizontal: 6 },
 });

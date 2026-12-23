@@ -14,8 +14,11 @@ const CHECK_INTERVAL_MS = 30 * 60 * 1000;
  */
 const APPLY_AFTER_AWAY_MS = 10 * 60 * 1000;
 
-/** How long a launch waits to hear whether there is a newer version. */
-const CHECK_LIMIT_MS = 5_000;
+/**
+ * How long a launch waits to hear whether there is a newer version. A slow
+ * network opens the app as it is; what arrives later is applied next time.
+ */
+const CHECK_LIMIT_MS = 1_200;
 /** How long a launch waits for that version to download. */
 const DOWNLOAD_LIMIT_MS = 30_000;
 

@@ -1,36 +1,18 @@
 // Synced from the lexiro web repo by scripts/sync-core.mjs; edit there, not here.
-import { z } from "zod";
-import { CUSTOM_KIND, QUESTION_KINDS } from "./formats";
+import { STORED_KINDS } from "./formats";
+import type { LearningAnswer, RoundChoice, RoundInput } from "./learning-schema";
 
-/** What a practice round can ask: the two word tasks plus every stored question kind. */
-export const PRACTICE_TASKS = ["meaning", "reverse", ...QUESTION_KINDS, CUSTOM_KIND] as const;
+/** What a set's words can be practised with, without anyone writing questions. */
+export const WORD_TASKS = ["meaning", "reverse", "listening", "spelling", "context", "match"] as const;
+export type WordTask = (typeof WORD_TASKS)[number];
+/** What a practice round can ask: the word tasks plus every stored question kind. */
+export const PRACTICE_TASKS = [...WORD_TASKS, ...STORED_KINDS] as const;
 export type PracticeTask = (typeof PRACTICE_TASKS)[number];
 
 export const DAILY_GOALS = [10, 20, 30] as const;
 export type DailyGoal = (typeof DAILY_GOALS)[number];
 /** 0 new, 1 seen, 2 familiar, 3 mastered. */
 export type Familiarity = 0 | 1 | 2 | 3;
-
-const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
-
-export const answerInput = z.strictObject({
-  senseId: z.string().min(1).max(80),
-  wordId: z.string().min(1).max(80),
-  task: z.enum(PRACTICE_TASKS),
-  correct: z.boolean(),
-  /** The learner's calendar day, so streaks follow their time zone. */
-  day,
-});
-export type LearningAnswer = z.infer<typeof answerInput>;
-
-/** One device's queued answers. The batch id makes a resend harmless. */
-export const answerBatch = z.strictObject({
-  batchId: z.uuid(),
-  answers: z.array(answerInput).min(1).max(500),
-});
-export type AnswerBatch = z.infer<typeof answerBatch>;
-
-export const goalInput = z.strictObject({ goal: z.union([z.literal(10), z.literal(20), z.literal(30)]) });
 
 export interface Tally {
   answered: number;
@@ -91,34 +73,9 @@ export const ROUND_HISTORY_LIMIT = 200;
 export const ROUND_SIZE_LIMIT = 512_000;
 export const ROUND_ITEM_LIMIT = 200;
 
-/** What was answered on one step: an option, several, typed text, or null for a skip. */
-const roundChoice = z.union([z.number().int(), z.array(z.number().int()).max(20), z.string().max(1000), z.null()]);
-
-/**
- * A finished round as the history keeps it: a summary, and its cards with
- * what was answered, so it can be reviewed long after its sets changed. The
- * cards are the client's own shape; the Worker stores them as they come.
- */
-export const roundInput = z.strictObject({
-  id: z.uuid(),
-  setIds: z.array(z.string().min(1).max(80)).max(500),
-  tasks: z.array(z.enum(PRACTICE_TASKS)).min(1).max(PRACTICE_TASKS.length),
-  startedAt: z.iso.datetime(),
-  endedAt: z.iso.datetime(),
-  /** Steps answered and answered right; a passage counts each blank. */
-  total: z.number().int().min(1).max(5000),
-  correct: z.number().int().min(0).max(5000),
-  /** Words starred during the round, in its sets or not. */
-  marked: z.array(z.string().trim().min(1).max(200)).max(500),
-  items: z.array(z.record(z.string(), z.unknown())).min(1).max(ROUND_ITEM_LIMIT),
-  choices: z.array(z.array(roundChoice).max(40)).max(ROUND_ITEM_LIMIT),
-}).refine((round) => round.correct <= round.total, { message: "correct cannot pass total", path: ["correct"] })
-  .refine((round) => round.choices.length === round.items.length, { message: "one list of choices per card", path: ["choices"] });
-
-export type RoundInput = z.infer<typeof roundInput>;
 export type RoundSummary = Omit<RoundInput, "items" | "choices">;
 /** A stored round; `Item` and `Choice` are the client's card and answer types. */
-export type RoundRecord<Item = Record<string, unknown>, Choice = z.infer<typeof roundChoice>> = RoundSummary & { items: Item[]; choices: (Choice | null)[][] };
+export type RoundRecord<Item = Record<string, unknown>, Choice = RoundChoice> = RoundSummary & { items: Item[]; choices: (Choice | null)[][] };
 export interface RoundPage {
   rounds: RoundSummary[];
   /** Pass as `before` for the next, older page; null on the last. */

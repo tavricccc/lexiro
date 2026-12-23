@@ -11,6 +11,7 @@ import { AppState } from "react-native";
 
 import {
   compareWords,
+  defaultPrefs,
   type Learning,
   type LibraryIndex,
   type Prefs,
@@ -19,9 +20,7 @@ import {
   type Word,
 } from "@/core/contract";
 import {
-  del,
   delMany,
-  get,
   getMany,
   keys as storedKeys,
   setMany,
@@ -81,30 +80,64 @@ const SET_STALE_MS = 10 * 60_000;
 const fetchSet = (id: string) =>
   api<SetContent>(`/sets/${encodeURIComponent(id)}`);
 
-/**
- * Sets loaded for practice across sets run a few at a time so they stay under
- * the Worker's per-minute limit and never queue ahead of the set on screen.
- */
-const BACKGROUND_LIMIT = 3;
-let backgroundRunning = 0;
-const backgroundWaiting: (() => void)[] = [];
-async function inBackground<T>(task: () => Promise<T>): Promise<T> {
-  while (backgroundRunning >= BACKGROUND_LIMIT) {
-    await new Promise<void>((resolve) => backgroundWaiting.push(resolve));
-  }
-  backgroundRunning++;
+/** Sets asked for in one request at most; the Worker takes no more. */
+const TOGETHER = 10;
+interface Waiting {
+  id: string;
+  resolve: (content: SetContent) => void;
+  reject: (reason: unknown) => void;
+}
+let waiting: Waiting[] = [];
+
+/** Practice across sets asks for them in the same moment, so they travel together instead of one request each. */
+function fetchTogether(id: string): Promise<SetContent> {
+  return new Promise((resolve, reject) => {
+    if (!waiting.length) setTimeout(sendTogether);
+    waiting.push({ id, resolve, reject });
+  });
+}
+
+async function sendGroup(group: Waiting[]) {
   try {
-    return await task();
-  } finally {
-    backgroundRunning--;
-    backgroundWaiting.shift()?.();
+    const { sets } = await api<{ sets: SetContent[] }>(
+      `/sets?ids=${group.map(({ id }) => encodeURIComponent(id)).join(",")}`,
+    );
+    const found = new Map(sets.map((content) => [content.set.id, content]));
+    for (const { id, resolve, reject } of group) {
+      const content = found.get(id);
+      if (content) resolve(content);
+      else reject(new ApiError(404, "set_not_found", "找不到這個單字集，可能已被刪除。"));
+    }
+  } catch (reason) {
+    for (const { reject } of group) reject(reason);
   }
 }
 
-/** Query options for one set's content; `background` queues it behind the limit. */
-export const setQuery = (id: string, background = false) => ({
+function sendTogether() {
+  const all = waiting;
+  waiting = [];
+  for (let at = 0; at < all.length; at += TOGETHER) {
+    const group = all.slice(at, at + TOGETHER);
+    if (group.length > 1) void sendGroup(group);
+    else fetchSet(group[0].id).then(group[0].resolve, group[0].reject);
+  }
+}
+
+/** A set asked for while the stored ones are still being read back needs no request when it is among them. */
+async function readSet(id: string, together: boolean): Promise<SetContent> {
+  const stored = () => queryClient.getQueryData<SetContent>(keys.set(id));
+  if (!stored()) {
+    await setsRestored;
+    const found = stored();
+    if (found) return found;
+  }
+  return together ? fetchTogether(id) : fetchSet(id);
+}
+
+/** Query options for one set's content; `together` lets it share a request with the others asked for now. */
+export const setQuery = (id: string, together = false) => ({
   queryKey: keys.set(id),
-  queryFn: () => (background ? inBackground(() => fetchSet(id)) : fetchSet(id)),
+  queryFn: () => readSet(id, together),
   staleTime: SET_STALE_MS,
 });
 
@@ -127,11 +160,15 @@ export const useLearningRemote = () =>
     staleTime: Infinity,
   });
 
+/** A cache from before a preference existed reads as that preference's default. */
+const withDefaults = (prefs: Partial<Prefs>): Prefs => ({ ...defaultPrefs(), ...prefs });
+
 export const usePrefs = () =>
   useQuery({
     queryKey: keys.prefs,
     queryFn: () => api<Prefs>("/prefs"),
     staleTime: Infinity,
+    select: withDefaults,
   });
 
 export function orderedSets(sets: SetSummary[]): SetSummary[] {
@@ -139,13 +176,6 @@ export function orderedSets(sets: SetSummary[]): SetSummary[] {
     (a, b) =>
       (a.order ?? Infinity) - (b.order ?? Infinity) ||
       compareWords(a.name, b.name),
-  );
-}
-
-/** Fetches every set's content into the cache, for practice across sets. */
-export async function loadSets(ids: string[]): Promise<SetContent[]> {
-  return Promise.all(
-    ids.map((id) => queryClient.fetchQuery(setQuery(id, true))),
   );
 }
 
@@ -290,7 +320,7 @@ async function fetchLibrary(): Promise<LibraryIndex> {
   const fresh = await api<LibraryIndex>("/library");
   for (const id of touched) patched.delete(id);
   // Only this device wrote since the revision the cache knew.
-  void reconcile(fresh, known, touched);
+  void setsRestored.then(() => reconcile(fresh, known, touched));
   return fresh;
 }
 
@@ -413,10 +443,17 @@ const PERSISTED = new Set([
   "round",
 ]);
 const entryPrefix = (uid: string) => `lexiro:q:${uid}:`;
-const legacyKey = (uid: string) => `lexiro:cache:${uid}`;
 type DehydratedQuery = DehydratedState["queries"][number];
 
 let unsubscribe: (() => void) | null = null;
+/** Settles once the stored sets are back in the cache; an index read before that is checked against them after. */
+let setsRestored: Promise<void> = Promise.resolve();
+
+/** Whether opening can wait for a stored query: a set's words, or a round. */
+const canFollow = (name: string) => {
+  const [kind] = JSON.parse(name) as string[];
+  return kind === "set" || kind === "round";
+};
 
 /**
  * Empties the cache for another account without detaching what is on
@@ -430,29 +467,32 @@ async function resetCache() {
   for (const query of queryClient.getQueryCache().getAll()) query.reset();
 }
 
+/**
+ * Restores the account's cached reads, then keeps saving each as it changes.
+ * Resolves with what every screen needs in place; the sets, most of the
+ * weight, follow right after, so opening does not grow with the library.
+ */
 export async function startPersistence(uid: string) {
   unsubscribe?.();
   await resetCache();
   const prefix = entryPrefix(uid);
   const saved = new Map<string, number>();
-  try {
-    const names = (await storedKeys()).filter((name) =>
-      name.startsWith(prefix),
-    );
-    let queries = (await getMany<DehydratedQuery>(names)).filter(
+  const read = async (names: string[]) => {
+    const queries = (await getMany<DehydratedQuery>(names)).filter(
       (entry): entry is DehydratedQuery => Boolean(entry),
     );
-    if (!queries.length) {
-      const legacy = await get<DehydratedState>(legacyKey(uid));
-      queries = legacy?.queries ?? [];
-    }
     hydrate(queryClient, { mutations: [], queries });
-    for (const query of queries)
-      saved.set(query.queryHash, query.state.dataUpdatedAt);
+    for (const query of queries) saved.set(query.queryHash, query.state.dataUpdatedAt);
+  };
+  try {
+    const names = (await storedKeys()).filter((name) => name.startsWith(prefix));
+    const later = names.filter((name) => canFollow(name.slice(prefix.length)));
+    const wait = new Set(later);
+    await read(names.filter((name) => !wait.has(name)));
+    setsRestored = read(later).catch(() => undefined);
   } catch {
     // Unreadable cache is rebuilt cleanly from network.
   }
-  void del(legacyKey(uid)).catch(() => {});
   // What is on screen without a cached answer loads now; the library, its
   // sets and everything practice shows are checked against the counters by
   // the revision watch.
@@ -501,5 +541,5 @@ export async function stopPersistence(uid?: string) {
   const names = (await storedKeys().catch(() => [])).filter((name) =>
     name.startsWith(prefix),
   );
-  await Promise.all([delMany(names), del(legacyKey(uid))]).catch(() => {});
+  await delMany(names).catch(() => {});
 }

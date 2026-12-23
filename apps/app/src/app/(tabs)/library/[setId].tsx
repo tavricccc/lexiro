@@ -27,7 +27,7 @@ import { usePageReady } from "@/components/ui/use-page-ready";
 import { barButton, barMenu } from "@/components/ui/sheet-header";
 import { Segmented } from "@/components/ui/segmented";
 import { SwipeableWordRow } from "@/components/ui/swipeable-word-row";
-import type { Question, SetContent, Word } from "@/core/contract";
+import { isComposed, type Question, type SetContent, type Word } from "@/core/contract";
 import { KIND_LABELS } from "@/core/domain/labels";
 import { errorMessage } from "@/data/api";
 import { deleteWords, starWords } from "@/data/library";
@@ -504,8 +504,12 @@ function WordList({
 }
 
 function questionPreview(question: Question): string {
-  if (question.kind === "custom")
-    return `${question.label}：${question.items[0].prompt}`.slice(0, 90);
+  if (isComposed(question)) {
+    return [question.label ?? question.title, question.items[0].prompt]
+      .filter(Boolean)
+      .join("：")
+      .slice(0, 90);
+  }
   if ("items" in question) {
     return question.title || question.passage.replace(/__(\d+)__/g, "（$1）").slice(0, 90);
   }

@@ -1,7 +1,7 @@
 // Synced from the lexiro web repo by scripts/sync-core.mjs; edit there, not here.
 import { normalizeWord, type SetContent } from "@/core/contract";
 import { isCustomStep, type CustomStep } from "./custom";
-import type { PracticeItem, Step } from "./practice";
+import { isWordItem, type PracticeItem, type Step } from "./practice";
 
 /** A word of the chosen sets, found by its spelling. */
 export interface SetWord { setId: string; wordId: string; word: string; meaning: string; starred: boolean }
@@ -25,7 +25,7 @@ export function optionWord(step: Step | CustomStep, index: number): string | und
 
 /** The word the question is about: the word asked, or the right answer of a blank. */
 export function promptWord(item: PracticeItem, step: Step | CustomStep): string | undefined {
-  if (item.kind === "meaning" || item.kind === "reverse") return item.word;
+  if (isWordItem(item)) return item.word;
   if (isCustomStep(step)) return step.mode === "single" ? latin(step.options[step.answer]) : undefined;
   return optionWord(step, step.answer);
 }

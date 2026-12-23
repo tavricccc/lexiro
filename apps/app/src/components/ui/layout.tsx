@@ -6,7 +6,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  useWindowDimensions,
   View,
   type ScrollViewProps,
   type StyleProp,
@@ -25,12 +24,6 @@ import { usePageReady } from "./use-page-ready";
 
 export const CONTENT_MAX_WIDTH = 720;
 export const SPLIT_MAX_WIDTH = 1120;
-const SPLIT_MIN_WINDOW = 960;
-
-/** Whether the window has room for two columns (iPad landscape). */
-export function useSplitView() {
-  return useWindowDimensions().width >= SPLIT_MIN_WINDOW;
-}
 
 /** A page with a footer pads its content this much or more; the button sits above the footer. */
 const FOOTER_PADDING = 100;

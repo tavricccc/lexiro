@@ -1,14 +1,17 @@
 import { useQuery } from "@tanstack/react-query";
 import * as Clipboard from "expo-clipboard";
-import { Alert, StyleSheet, Text, View } from "react-native";
+import { useState } from "react";
+import { Alert, StyleSheet, Text, TextInput, View } from "react-native";
 
-import { IconButton } from "@/components/ui/button";
+import { Button, IconButton } from "@/components/ui/button";
 import { SyncRefreshControl } from "@/components/sync-refresh-control";
-import { EmptyState, Loaded, Panel, Screen } from "@/components/ui/layout";
+import { EmptyState, KeyboardScreen, Loaded, Panel } from "@/components/ui/layout";
 import { ListGroup, ListRow } from "@/components/ui/list";
 import { AGENT_EXAMPLES } from "@/core/domain/agent-examples";
 import { api, errorMessage, workerUrl } from "@/data/api";
-import { keys } from "@/data/queries";
+import { useOnline } from "@/data/network";
+import { savePrefs } from "@/data/prefs";
+import { keys, usePrefs } from "@/data/queries";
 import { haptics } from "@/lib/haptics";
 import { colors, latin, radius, type } from "@/lib/theme";
 import { toast } from "@/platform/toast";
@@ -20,7 +23,53 @@ interface Connection {
   createdAt: number;
 }
 
+/** What the learner likes to be asked, which assistants read before they write questions. */
+function PreferenceNote({ saved }: { saved: string }) {
+  const online = useOnline();
+  const [draft, setDraft] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const note = draft ?? saved;
+
+  const save = () => {
+    setBusy(true);
+    savePrefs({ agentNote: note.trim() })
+      .then(() => {
+        setDraft(null);
+        haptics.success();
+        toast.success("已儲存");
+      })
+      .catch((reason) => {
+        haptics.error();
+        toast.error(errorMessage(reason));
+      })
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <Panel>
+      <Text style={styles.label}>出題偏好</Text>
+      <Text style={styles.hint}>寫了之後，助理出題前就不用再問你。</Text>
+      <TextInput
+        accessibilityLabel="出題偏好"
+        editable={online}
+        maxLength={500}
+        multiline
+        onChangeText={setDraft}
+        placeholder="每次 10 題，多一點文意選填和改錯，難度中等，解析寫短一點"
+        placeholderTextColor={colors.inkFaint}
+        style={styles.note}
+        textAlignVertical="top"
+        value={note}
+      />
+      {note.trim() !== saved ? (
+        <Button label="儲存" busy={busy} disabled={!online} haptic="none" onPress={save} />
+      ) : null}
+    </Panel>
+  );
+}
+
 export default function AgentsScreen() {
+  const prefs = usePrefs();
   const connections = useQuery({
     queryKey: keys.connections,
     queryFn: () =>
@@ -70,7 +119,7 @@ export default function AgentsScreen() {
   };
 
   return (
-    <Screen refreshControl={<SyncRefreshControl />}>
+    <KeyboardScreen refreshControl={<SyncRefreshControl />}>
       <Text style={styles.desc}>
         讓 Claude 等 AI 助理讀取你的單字集並幫你出題。題目由助理產生，Lexiro 只負責儲存。
       </Text>
@@ -87,6 +136,8 @@ export default function AgentsScreen() {
           在助理的「新增連接器」貼上這個網址，依指示用你的 Lexiro 帳號登入並允許存取即可。
         </Text>
       </Panel>
+
+      {prefs.data ? <PreferenceNote saved={prefs.data.agentNote} /> : null}
 
       <ListGroup
         title="可以這樣請助理"
@@ -147,7 +198,7 @@ export default function AgentsScreen() {
           )
         }
       </Loaded>
-    </Screen>
+    </KeyboardScreen>
   );
 }
 
@@ -167,4 +218,16 @@ const styles = StyleSheet.create({
   },
   urlText: { ...latin.medium, fontSize: 13, color: colors.ink, flex: 1 },
   hint: { ...type.hint, color: colors.inkMuted },
+  note: {
+    minHeight: 88,
+    paddingHorizontal: 12,
+    paddingTop: 10,
+    paddingBottom: 10,
+    borderRadius: radius.tile,
+    borderCurve: "continuous",
+    backgroundColor: colors.surfaceRaised,
+    fontSize: 16,
+    lineHeight: 23,
+    color: colors.ink,
+  },
 });

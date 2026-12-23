@@ -1,68 +1,15 @@
 // Synced from the lexiro web repo by scripts/sync-core.mjs; edit there, not here.
-import type { CustomItem } from "@/core/contract";
-import { shuffle, type Step } from "./practice";
+import { isWritten, type Choice, type CustomItem, type CustomStep } from "@/core/contract";
+import { shuffle } from "./practice";
 
-interface Base {
-  prompt: string;
-  senseId: string;
-  wordId: string;
-  explanation?: string;
-}
+export { answeredText, isComplete, isCustomStep, isRight, isWritten, normalizeTyped, rightAnswerText } from "@/core/contract";
+export type { Choice, CustomStep, Written } from "@/core/contract";
 
-/** One 自由題型 item ready to answer: orders and right columns already shuffled. */
-export type CustomStep = Base & (
-  | { mode: "single"; options: string[]; answer: number; whyWrong?: Record<string, string> }
-  | { mode: "multiple"; options: string[]; answers: number[]; whyWrong?: Record<string, string> }
-  | { mode: "input"; accepted: string[] }
-  /** `pieces` as shown; `order` is the right sequence of their indices. */
-  | { mode: "order"; pieces: string[]; order: number[] }
-  /** `right` as shown; `match[i]` is the index in `right` that pairs with `left[i]`. */
-  | { mode: "match"; left: string[]; right: string[]; match: number[] }
-);
-
-/**
- * What a learner answered: an option index, a set of indices (multiple), typed
- * text (input), or a sequence of indices (order: pieces in the chosen order;
- * match: for each left, the right picked). `null` is a skip.
- */
-export type Choice = number | number[] | string;
-
-export const isCustomStep = (step: Step | CustomStep): step is CustomStep => "mode" in step;
-
-/** Typed answers compare without case, extra spaces, curly quotes or a final full stop. */
-export const normalizeTyped = (value: string) =>
-  value.normalize("NFKC").replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, " ").trim().replace(/[.!?。]$/, "").toLocaleLowerCase();
-
-const sameSequence = (a: readonly number[], b: readonly number[]) => a.length === b.length && a.every((value, index) => value === b[index]);
-
-export function isRight(step: Step | CustomStep, choice: Choice | null | undefined): boolean {
-  if (choice === null || choice === undefined) return false;
-  if (!isCustomStep(step) || step.mode === "single") return choice === step.answer;
-  switch (step.mode) {
-    case "multiple":
-      return Array.isArray(choice) && sameSequence([...choice].sort((a, b) => a - b), [...step.answers].sort((a, b) => a - b));
-    case "input":
-      return typeof choice === "string" && step.accepted.some((answer) => normalizeTyped(answer) === normalizeTyped(choice));
-    case "order":
-      return Array.isArray(choice) && sameSequence(choice, step.order);
-    case "match":
-      return Array.isArray(choice) && sameSequence(choice, step.match);
-  }
-}
-
-/** The right answer in words, for feedback and the list of missed cards. */
-export function rightAnswerText(step: Step | CustomStep): string {
-  if (!isCustomStep(step) || step.mode === "single") return step.options[step.answer];
-  switch (step.mode) {
-    case "multiple": return step.answers.map((index) => step.options[index]).join("、");
-    case "input": return step.accepted[0];
-    case "order": return step.order.map((index) => step.pieces[index]).join(" ");
-    case "match": return step.left.map((left, index) => `${left} → ${step.right[step.match[index]]}`).join("、");
-  }
-}
+/** A written answer nobody gave a score yet: neither right nor wrong. */
+export const isUnscored = (choice: Choice | null | undefined) => isWritten(choice) && choice.score === null;
 
 /** Shuffles a list so that, with two or more entries, it never comes out in its original order. */
-function scramble<T>(values: readonly T[], random: () => number): number[] {
+export function scramble<T>(values: readonly T[], random: () => number): number[] {
   const indices = values.map((_, index) => index);
   if (indices.length < 2) return indices;
   for (let attempt = 0; attempt < 8; attempt++) {
@@ -70,6 +17,12 @@ function scramble<T>(values: readonly T[], random: () => number): number[] {
     if (order.some((value, index) => value !== index)) return order;
   }
   return [...indices.slice(1), indices[0]];
+}
+
+/** A match step from right pairs, its right column shuffled. */
+export function matchColumns(pairs: readonly (readonly [string, string])[], random: () => number) {
+  const shown = scramble(pairs, random);
+  return { mode: "match" as const, left: pairs.map(([left]) => left), right: shown.map((index) => pairs[index][1]), match: pairs.map((_, original) => shown.indexOf(original)) };
 }
 
 export function customStep(item: CustomItem, wordId: string, random: () => number): CustomStep {
@@ -83,9 +36,12 @@ export function customStep(item: CustomItem, wordId: string, random: () => numbe
       const shown = scramble(item.pieces, random);
       return { ...base, mode: "order", pieces: shown.map((index) => item.pieces[index]), order: item.pieces.map((_, original) => shown.indexOf(original)) };
     }
-    case "match": {
-      const shown = scramble(item.pairs, random);
-      return { ...base, mode: "match", left: item.pairs.map(([left]) => left), right: shown.map((index) => item.pairs[index][1]), match: item.pairs.map((_, original) => shown.indexOf(original)) };
+    case "match": return { ...base, ...matchColumns(item.pairs, random) };
+    case "spot": return { ...base, mode: "spot", segments: item.segments, answer: item.answer, fix: item.fix };
+    case "sort": {
+      const shown = shuffle(item.entries, random);
+      return { ...base, mode: "sort", groups: item.groups, entries: shown.map((entry) => entry.text), sort: shown.map((entry) => entry.group) };
     }
+    case "write": return { ...base, mode: "write", reference: item.reference, rubric: item.rubric, minWords: item.minWords };
   }
 }

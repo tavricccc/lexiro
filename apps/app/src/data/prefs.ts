@@ -30,7 +30,8 @@ export async function savePrefs(change: Partial<Prefs>): Promise<Prefs> {
   if (change.theme) applyTheme(change.theme);
   queryClient.setQueryData(keys.prefs, next);
   try {
-    const saved = await api<Prefs>("/prefs", { method: "PUT", json: next });
+    // Only the change: an assistant may have saved its note since this copy was read.
+    const saved = await api<Prefs>("/prefs", { method: "PUT", json: change });
     queryClient.setQueryData(keys.prefs, saved);
     return saved;
   } catch (error) {
