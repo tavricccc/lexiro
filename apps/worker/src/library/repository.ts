@@ -169,8 +169,9 @@ export class Library {
     const row = await this.db.prepare("SELECT prefs,goal FROM accounts WHERE uid=?").bind(uid).first<{ prefs: string; goal: number }>();
     return { prefs: prefsInput.parse(row ? JSON.parse(row.prefs) : {}), goal: (row?.goal ?? 20) as DailyGoal };
   }
-  async putPrefs(uid: string, value: unknown): Promise<Prefs> {
-    const prefs = prefsInput.parse(value);
+  /** Changes the prefs that are given and keeps the rest, so neither an Agent nor an older app resets what it does not know. */
+  async putPrefs(uid: string, value: Record<string, unknown>): Promise<Prefs> {
+    const prefs = prefsInput.parse({ ...(await this.prefs(uid)).prefs, ...value });
     await this.commit(uid, 1, [this.db.prepare("UPDATE accounts SET prefs=? WHERE uid=?").bind(JSON.stringify(prefs), uid)], "progress");
     return prefs;
   }
@@ -670,6 +671,14 @@ export class Library {
     const row = await this.db.prepare("SELECT summary,body FROM rounds WHERE uid=? AND id=?").bind(uid, id).first<{ summary: string; body: string }>();
     if (!row) throw httpError(404, "round_not_found", `Round ${id} does not exist`);
     return { ...(JSON.parse(row.summary) as RoundSummary), ...(JSON.parse(row.body) as Pick<RoundRecord, "items" | "choices">) };
+  }
+
+  /** The newest rounds that hold an answer that was wrong, skipped or not scored yet, with their cards. */
+  async imperfectRounds(uid: string, limit: number): Promise<RoundRecord[]> {
+    const rows = (await this.db.prepare(
+      "SELECT summary,body FROM rounds WHERE uid=? AND json_extract(summary,'$.correct')<json_extract(summary,'$.total') ORDER BY ended_at DESC, id DESC LIMIT ?",
+    ).bind(uid, limit).all<{ summary: string; body: string }>()).results;
+    return rows.map((row) => ({ ...(JSON.parse(row.summary) as RoundSummary), ...(JSON.parse(row.body) as Pick<RoundRecord, "items" | "choices">) }));
   }
 
   async deleteRound(uid: string, id: string) {

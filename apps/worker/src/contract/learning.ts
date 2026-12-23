@@ -1,8 +1,11 @@
 import { z } from "zod";
-import { CUSTOM_KIND, QUESTION_KINDS } from "./formats";
+import { STORED_KINDS } from "./formats";
 
-/** What a practice round can ask: the two word tasks plus every stored question kind. */
-export const PRACTICE_TASKS = ["meaning", "reverse", ...QUESTION_KINDS, CUSTOM_KIND] as const;
+/** What a set's words can be practised with, without anyone writing questions. */
+export const WORD_TASKS = ["meaning", "reverse", "listening", "spelling", "context", "match"] as const;
+export type WordTask = (typeof WORD_TASKS)[number];
+/** What a practice round can ask: the word tasks plus every stored question kind. */
+export const PRACTICE_TASKS = [...WORD_TASKS, ...STORED_KINDS] as const;
 export type PracticeTask = (typeof PRACTICE_TASKS)[number];
 
 export const DAILY_GOALS = [10, 20, 30] as const;
@@ -90,8 +93,14 @@ export const ROUND_HISTORY_LIMIT = 200;
 export const ROUND_SIZE_LIMIT = 512_000;
 export const ROUND_ITEM_LIMIT = 200;
 
-/** What was answered on one step: an option, several, typed text, or null for a skip. */
-const roundChoice = z.union([z.number().int(), z.array(z.number().int()).max(20), z.string().max(1000), z.null()]);
+/** What was answered on one step: an option, several, typed text, a written answer with the score it was given (0 to 1), or null for a skip. */
+const roundChoice = z.union([
+  z.number().int(),
+  z.array(z.number().int()).max(20),
+  z.string().max(1000),
+  z.strictObject({ text: z.string().max(6000), score: z.number().min(0).max(1).nullable(), feedback: z.string().max(4000).optional() }),
+  z.null(),
+]);
 
 /**
  * A finished round as the history keeps it: a summary, and its cards with

@@ -38,10 +38,10 @@ describe("question brief", () => {
     expect(brief.setWords.length).toBe(30);
   });
 
-  it("serves the v27 rules that ask for set-word distractors", async () => {
+  it("serves the v28 rules that ask for set-word distractors", async () => {
     const { tools } = await agent([{ word: "fragile", pos: "adj.", meaning: "易碎的" }]);
     const prompt = await read(tools, { resource: "prompt", kind: "vocabulary" });
-    expect([prompt.promptVersion, prompt.rules.includes("setWords")]).toEqual(["lexiro-questions-20261117-v27", true]);
+    expect([prompt.promptVersion, prompt.rules.includes("setWords")]).toEqual(["lexiro-questions-20261223-v28", true]);
   });
 });
 
