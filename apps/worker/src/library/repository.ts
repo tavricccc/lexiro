@@ -169,8 +169,9 @@ export class Library {
     const row = await this.db.prepare("SELECT prefs,goal FROM accounts WHERE uid=?").bind(uid).first<{ prefs: string; goal: number }>();
     return { prefs: prefsInput.parse(row ? JSON.parse(row.prefs) : {}), goal: (row?.goal ?? 20) as DailyGoal };
   }
-  async putPrefs(uid: string, value: unknown): Promise<Prefs> {
-    const prefs = prefsInput.parse(value);
+  /** Changes the prefs that are given and keeps the rest, so neither an Agent nor an older app resets what it does not know. */
+  async putPrefs(uid: string, value: Record<string, unknown>): Promise<Prefs> {
+    const prefs = prefsInput.parse({ ...(await this.prefs(uid)).prefs, ...value });
     await this.commit(uid, 1, [this.db.prepare("UPDATE accounts SET prefs=? WHERE uid=?").bind(JSON.stringify(prefs), uid)], "progress");
     return prefs;
   }
@@ -212,18 +213,28 @@ export class Library {
   }
 
   async setContent(uid: string, setId: string): Promise<SetContent> {
-    const [set, words, questions] = await this.db.batch([
+    const [content] = await this.setContents(uid, [setId]);
+    if (!content) throw httpError(404, "set_not_found", `Set ${setId} does not exist`);
+    return content;
+  }
+
+  /** Several sets in one read; one that does not exist is left out. */
+  async setContents(uid: string, setIds: string[]): Promise<SetContent[]> {
+    const results = await this.db.batch(setIds.flatMap((setId) => [
       this.db.prepare("SELECT * FROM sets WHERE uid=? AND id=?").bind(uid, setId),
       this.db.prepare("SELECT id,set_id,word,starred,senses,relations,updated_at FROM words WHERE uid=? AND set_id=?").bind(uid, setId),
       this.db.prepare("SELECT id,set_id,kind,difficulty,body,created_at,updated_at FROM questions WHERE uid=? AND set_id=? ORDER BY created_at,id").bind(uid, setId),
-    ]);
-    const row = set.results[0] as SetRow | undefined;
-    if (!row) throw httpError(404, "set_not_found", `Set ${setId} does not exist`);
-    return {
-      set: setValue(row),
-      words: (words.results as unknown as WordRow[]).map(wordValue).sort((a, b) => compareWords(a.word, b.word)),
-      questions: (questions.results as unknown as QuestionRow[]).map(questionValue),
-    };
+    ]));
+    return setIds.flatMap((_, index) => {
+      const [set, words, questions] = results.slice(index * 3, index * 3 + 3);
+      const row = set.results[0] as SetRow | undefined;
+      if (!row) return [];
+      return [{
+        set: setValue(row),
+        words: (words.results as unknown as WordRow[]).map(wordValue).sort((a, b) => compareWords(a.word, b.word)),
+        questions: (questions.results as unknown as QuestionRow[]).map(questionValue),
+      }];
+    });
   }
 
   // ---- folders ----------------------------------------------------------
@@ -670,6 +681,14 @@ export class Library {
     const row = await this.db.prepare("SELECT summary,body FROM rounds WHERE uid=? AND id=?").bind(uid, id).first<{ summary: string; body: string }>();
     if (!row) throw httpError(404, "round_not_found", `Round ${id} does not exist`);
     return { ...(JSON.parse(row.summary) as RoundSummary), ...(JSON.parse(row.body) as Pick<RoundRecord, "items" | "choices">) };
+  }
+
+  /** The newest rounds that hold an answer that was wrong, skipped or not scored yet, with their cards. */
+  async imperfectRounds(uid: string, limit: number): Promise<RoundRecord[]> {
+    const rows = (await this.db.prepare(
+      "SELECT summary,body FROM rounds WHERE uid=? AND json_extract(summary,'$.correct')<json_extract(summary,'$.total') ORDER BY ended_at DESC, id DESC LIMIT ?",
+    ).bind(uid, limit).all<{ summary: string; body: string }>()).results;
+    return rows.map((row) => ({ ...(JSON.parse(row.summary) as RoundSummary), ...(JSON.parse(row.body) as Pick<RoundRecord, "items" | "choices">) }));
   }
 
   async deleteRound(uid: string, id: string) {

@@ -1,11 +1,12 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
-import { CUSTOM_KIND, LENGTH_RANGES, PARTS_OF_SPEECH, QUESTION_KINDS, RELATION_KINDS, type Difficulty, type Question, type QuestionKind, type Word } from "../contract";
+import { CUSTOM_KIND, isComposed, isComposedKind, LENGTH_RANGES, PARTS_OF_SPEECH, QUESTION_KINDS, RELATION_KINDS, STORED_KINDS, type Difficulty, type Question, type QuestionKind, type Word } from "../contract";
 import { HttpError, httpError, issueText } from "../http";
 import type { Library, SetContent } from "../library/repository";
-import { CUSTOM_RULES, questionPrompt, QUESTION_CACHE_KEY } from "../question-prompts";
+import { composedPrompt, questionPrompt, QUESTION_CACHE_KEY } from "../question-prompts";
 import { assembleGenerated, generationBrief, outputSchema } from "./generation";
+import { menu, MISTAKE_ROUNDS, mistakes, practisedIds, scoreWritten, weakest } from "./practice";
 
 export interface AgentIdentity {
   uid: string;
@@ -14,17 +15,21 @@ export interface AgentIdentity {
   setId?: string;
 }
 
-export const AGENT_INSTRUCTIONS = `Lexiro study-material assistant. You generate all content; the service only stores it and never calls a model. Materials are English by default; talk to the user and write meanings and explanations in Taiwan Traditional Chinese. If no question type is given, ask first; never re-ask what the user already said. 自由題型 (kind custom) is for any other exercise: read prompt(custom); if the user names no format, choose one yourself. Plan the data you need and fetch it in one read with several requests; never download a whole set when a page will do. To write questions: read prompt(kind) once per type and brief in batches for sources (both can share one read); generate, optionally validate, then write generated_questions. Confirm before deleting. Report only what real results say. If you are Opus and can start subagents: delegate generation to Sonnet subagents, at most three in parallel, each with a non-overlapping source batch; each reads prompt/brief, generates, validates and writes itself, and reports only item count, errors and saved ids, never question content.`;
+export const AGENT_INSTRUCTIONS = `Lexiro study-material assistant. You generate all content; the service only stores it and never calls a model. Materials are English by default; talk to the user and write meanings and explanations in Taiwan Traditional Chinese.
+Choosing with the user: when the question type, amount or difficulty is open, first read menu(setId) (plus progress when they mention weak words). If userPreference or what they already said settles it, go ahead. Otherwise ask once, in one message, with short choices to pick from (use your client's multiple-choice question tool if it has one): the type by its Chinese name with what the set lacks first, how many, how hard, with your recommendation first and 「你決定」 last. Never re-ask. When they state a lasting preference, offer to keep it with save_preferences.
+Writing questions: read prompt(kind) once per type and brief in batches for sources (both can share one read). vocabulary/cloze/wordBank/discourse/reading: generate, optionally validate, then write generated_questions. mixed/translation/writing/custom: write put_questions. A mock exam (模擬考) needs perPaper of each exam type in menu; write only what is missing.
+Correcting: read mistakes; for a written answer say the score, each error with its fix, and a better version, then save it with score_written so the app shows it.
+Plan the data you need and fetch it in one read with several requests; never download a whole set when a page will do. Confirm before deleting. Report only what real results say. If you are Opus and can start subagents: delegate generation to Sonnet subagents, at most three in parallel, each with a non-overlapping source batch; each reads prompt/brief, generates, validates and writes itself, and reports only item count, errors and saved ids, never question content.`;
 
 const kind = z.enum(QUESTION_KINDS);
-/** Any stored kind, 自由題型 included; generation and validate take the five 學測 kinds only. */
-const storedKind = z.enum([...QUESTION_KINDS, CUSTOM_KIND]);
-const CUSTOM_BRIEF_LIMIT = 10;
+/** Any stored kind; generated_questions and validate take the five selection kinds only. */
+const storedKind = z.enum(STORED_KINDS);
+const COMPOSED_BRIEF_LIMIT = 10;
 const difficulty = z.union([z.literal(1), z.literal(2), z.literal(3)]);
 const BRIEF_LIMITS: Record<QuestionKind, number> = { vocabulary: 16, cloze: 5, wordBank: 10, discourse: 4, reading: 5 };
 
 const readRequest = z.strictObject({
-  resource: z.enum(["sets", "folders", "set", "words", "word", "questions", "question", "prompt", "brief"]),
+  resource: z.enum(["sets", "folders", "set", "words", "word", "questions", "question", "prompt", "brief", "menu", "progress", "mistakes"]),
   setId: z.string().optional(),
   folderId: z.string().optional(),
   wordId: z.string().optional(),
@@ -42,14 +47,18 @@ type ReadRequest = z.infer<typeof readRequest>;
 
 const READ = `Read data: up to 10 independent requests per call. resource:
 sets{folderId?} folders | set{setId} | words{setId,q?,starred?,from?,limit?,view?} | word{setId,wordId} | questions{setId,kind?,q?,from?,limit?,view?} | question{setId,questionId}
-prompt{kind,difficulty?} generation rules and outputSchema, once per kind (custom: rules for 自由題型, written with put_questions) | brief{setId,kind,difficulty?,senseIds?,from?,limit?} sources for one generation batch, plus setWords to draw distractors from.
+menu{setId?} every question type with its Chinese name, how many the set has and a 學測 paper takes, and the user's saved preference: read it before asking what to make
+progress{setId,from?,limit?} the set's senses, least familiar first | mistakes{setId?,kind?,from?,limit?} recent wrong, skipped or unscored answers, with what was answered; translation/writing include reference and rubric
+prompt{kind,difficulty?} generation rules, once per kind; outputSchema for generated_questions, or the stored format for mixed, translation, writing and custom | brief{setId,kind,difficulty?,senseIds?,from?,limit?} sources for one generation batch, plus setWords to draw distractors from.
 Lists are pages of summaries (next gives the following offset); view:"detail" returns full items.`;
 const WRITE = `Create or modify. action by type:
 put_words{words:[{id?,word,starred?,senses:[{id?,pos,meaning,description?,examples?:[{en,zh?}],supplementary?}],relations?:[{id?,kind,word,pos?,meaning,note?,examples?:[{en,zh?}]}]}]} adds or replaces words (keep sense/relation ids to keep questions). Keep all POS of one headword in senses; put phrases/derivatives/synonyms/antonyms in relations (kind: ${RELATION_KINDS.join("|")}). meaning is short Chinese only; usage notes go in description (one point per line, no bullets). Write 1-2 natural examples with Taiwan Traditional Chinese zh for main senses (and phrases when helpful); derivatives/synonyms/antonyms need no examples unless requested. pos: ${PARTS_OF_SPEECH.join(" ")} (v. for vt./vi.).
 merge_words{merges:[{targetWordId,items:[{wordId,kind,note?}]}]} folds standalone words into a headword's relations, preserving sense ids, progress and questions.
 mark_words{wordIds,starred}
 generated_questions{kind,difficulty,output,senseIds?,mode?} output follows prompt's outputSchema; bind each item with senseId.
-put_questions{questions,mode?} questions in stored format (including kind custom); existing id replaces it.
+put_questions{questions,mode?} questions in stored format (mixed, translation, writing, custom); existing id replaces it.
+score_written{roundId,card,step,points,feedback?} marks a written answer found with read mistakes: points of its fullPoints, feedback in Traditional Chinese shown under it in the app
+save_preferences{note} what the user wants from question writing, in one short note (replaces the old one; at most 500 characters)
 rename_set{name}, move_set{folderId|null}, create_folder{name,parentId?}, update_folder{folderId,name?,parentId?}
 mode: "partial" (default) or "atomic". At most 100 questions per write.`;
 const DELETE = `Delete, irreversible; confirm with the user first. action by type: delete_words{wordIds} (also removes the questions that use them), delete_questions{questionIds}, delete_set, delete_folder{folderId} (its sets move to the parent folder).`;
@@ -63,7 +72,7 @@ const wordSummary = (word: Word) => ({
   ...(word.relations.length ? { relations: word.relations.map((r) => ({ id: r.id, kind: r.kind, word: r.word, ...(r.pos ? { pos: r.pos } : {}), meaning: r.meaning })) } : {}),
 });
 function questionSummary(question: Question) {
-  const text = question.kind === "custom" ? `${question.label}: ${question.passage ?? question.items[0].prompt}` : "items" in question ? question.passage : question.prompt;
+  const text = isComposed(question) ? `${question.label ? `${question.label}: ` : ""}${question.passage ?? question.items[0].prompt}` : "items" in question ? question.passage : question.prompt;
   return {
     id: question.id, kind: question.kind, difficulty: question.difficulty,
     ...("title" in question && question.title ? { title: question.title } : {}),
@@ -151,10 +160,24 @@ export class AgentTools {
         if (!question) throw httpError(404, "question_not_found", `Question ${request.questionId} is not in this set`);
         return question;
       }
+      case "menu": {
+        const setId = request.setId ?? this.identity.setId;
+        const [set, learning, { prefs }] = await Promise.all([setId ? content(this.setId(setId)) : null, this.lib.learning(this.uid), this.lib.prefs(this.uid)]);
+        return menu(set, learning, prefs.agentNote);
+      }
+      case "progress": {
+        const [set, learning] = await Promise.all([content(this.setId(request.setId)), this.lib.learning(this.uid)]);
+        return page(weakest(set, learning), request);
+      }
+      case "mistakes": {
+        const setId = request.setId ?? this.identity.setId;
+        const [set, rounds] = await Promise.all([setId ? content(this.setId(setId)) : null, this.lib.imperfectRounds(this.uid, MISTAKE_ROUNDS)]);
+        return page(mistakes(rounds, { kind: request.kind, senseIds: set ? practisedIds(set) : undefined }), request);
+      }
       case "prompt": {
         if (!request.kind) throw httpError(400, "kind_required", "prompt needs kind");
-        if (request.kind === CUSTOM_KIND)
-          return { kind: CUSTOM_KIND, promptVersion: QUESTION_CACHE_KEY, rules: CUSTOM_RULES, write: "write put_questions", brief: { defaultLimit: CUSTOM_BRIEF_LIMIT, maxLimit: 50 } };
+        if (isComposedKind(request.kind))
+          return { kind: request.kind, promptVersion: QUESTION_CACHE_KEY, rules: composedPrompt(request.kind), write: "write put_questions", brief: { defaultLimit: COMPOSED_BRIEF_LIMIT, maxLimit: 50 } };
         const level = (request.difficulty ?? 2) as Difficulty;
         const [min, max] = LENGTH_RANGES[request.kind][level];
         return {
@@ -169,12 +192,12 @@ export class AgentTools {
         if (!request.kind) throw httpError(400, "kind_required", "brief needs kind");
         const level = (request.difficulty ?? 2) as Difficulty;
         const set = await content(this.setId(request.setId));
-        if (request.kind === CUSTOM_KIND) {
+        if (isComposedKind(request.kind)) {
           const wanted = request.senseIds ? new Set(request.senseIds) : null;
           const all = set.words.flatMap((word) => word.senses.filter((sense) => !wanted || wanted.has(sense.id)).map((sense) => ({ senseId: sense.id, word: word.word, pos: sense.pos, meaningZh: sense.meaning })));
-          const limited = page(all, { ...request, limit: request.limit ?? CUSTOM_BRIEF_LIMIT });
-          const labels = [...new Set(set.questions.flatMap((question) => (question.kind === CUSTOM_KIND ? [question.label] : [])))];
-          return { ...limited, items: undefined, sources: limited.items, setWords: setWords(set.words, limited.items), labels, difficulty: level };
+          const limited = page(all, { ...request, limit: request.limit ?? COMPOSED_BRIEF_LIMIT });
+          const labels = [...new Set(set.questions.flatMap((question) => (question.kind === CUSTOM_KIND && question.label ? [question.label] : [])))];
+          return { ...limited, items: undefined, sources: limited.items, setWords: setWords(set.words, limited.items), ...(request.kind === CUSTOM_KIND ? { labels } : {}), difficulty: level };
         }
         const generated = request.kind;
         const all = generationBrief(set, generated, level, request.senseIds).sources as { ref: string; word: string; pos: string; meaningZh: string; knownExample?: string }[];
@@ -205,6 +228,18 @@ export class AgentTools {
         const folder = (await lib.library(uid)).folders.find((f) => f.id === folderId);
         if (!folder) throw httpError(404, "folder_not_found", `Folder ${folderId} does not exist`);
         return { folder: await lib.putFolder(uid, folderId, { name: name ?? folder.name, parentId: parentId === undefined ? folder.parentId : parentId, order: folder.order }) };
+      }
+    }
+    switch (action.type) {
+      case "save_preferences": {
+        this.noScope();
+        const { note } = input({ note: z.string().max(500) });
+        return { saved: (await lib.putPrefs(uid, { agentNote: note })).agentNote };
+      }
+      case "score_written": {
+        const args = input({ roundId: z.string(), card: z.number().int().min(0), step: z.number().int().min(0), points: z.number().min(0), feedback: z.string().trim().max(4000).optional() });
+        return scoreWritten(lib, uid, args, async (senseId) => !this.identity.setId
+          || practisedIds(await lib.setContent(uid, this.identity.setId)).has(senseId));
       }
     }
     const setId = this.setId(setIdValue);
@@ -295,6 +330,14 @@ function compactReport(report: ReturnType<typeof assembleGenerated>["report"]) {
   };
 }
 
+/** Ready-made requests a client lists for the user to pick, so nobody has to know what to type. */
+const PROMPTS = [
+  { name: "make_questions", title: "幫我出題", description: "看現有題目和練習狀況，用選項問想練什麼再出題", text: (set: string) => `幫我的單字集${set}出題。先看現有的題目和練習狀況，再用選項問我想練哪種題型、出幾題、多難，附上你的建議。` },
+  { name: "mock_exam", title: "湊一份學測模擬考", description: "照正式考卷的題數補齊缺的題型", text: (set: string) => `用我的單字集${set}湊一份學測模擬考，缺哪些題型就補哪些，題數照正式考卷。` },
+  { name: "review_mistakes", title: "針對錯題出題", description: "看最近答錯的，換題型再練一次", text: (set: string) => `看我${set}最近答錯哪些，說明我卡在哪裡，再挑最常錯的字換一種題型各出一題。` },
+  { name: "correct_writing", title: "批改翻譯和作文", description: "照學測評分標準改最近寫的中譯英和作文", text: (set: string) => `改我${set}最近寫的中譯英和作文，照學測評分標準給分，指出每個錯誤和改法，並把分數和評語存回去。` },
+];
+
 export async function handleAgentMcp(request: Request, tools: AgentTools): Promise<Response> {
   const server = new McpServer({ name: "Lexiro", version: "3.0.0" }, { instructions: AGENT_INSTRUCTIONS });
   const register = (name: string, description: string, inputSchema: z.ZodRawShape, run: (args: any) => Promise<unknown>, hints: { readOnly?: boolean; destructive?: boolean } = {}) =>
@@ -318,9 +361,13 @@ export async function handleAgentMcp(request: Request, tools: AgentTools): Promi
   const action = z.object({ type: z.string() }).passthrough();
   register("read", READ, { requests: z.array(readRequest).min(1).max(10) }, (args) => tools.read(args.requests), { readOnly: true });
   register("create_set", "Create an empty vocabulary set; returns set.id. Add content with write.", { name: z.string(), folderId: z.string().optional() }, (args) => tools.createSet(args.name, args.folderId));
-  register("write", WRITE, { setId: z.string().optional().describe("Required except for folder actions"), action }, (args) => tools.write(args.setId, args.action));
+  register("write", WRITE, { setId: z.string().optional().describe("Required except for folder actions, score_written and save_preferences"), action }, (args) => tools.write(args.setId, args.action));
   register("validate", VALIDATE, { setId: z.string(), kind, difficulty: difficulty.default(2), senseIds: z.array(z.string()).optional(), output: z.record(z.string(), z.unknown()) }, (args) => tools.validate(args.setId, args), { readOnly: true });
   register("delete", DELETE, { setId: z.string().optional(), action }, (args) => tools.remove(args.setId, args.action), { destructive: true });
+  for (const { name, title, description, text } of PROMPTS)
+    server.registerPrompt(name, { title, description, argsSchema: { set: z.string().optional().describe("單字集名稱") } }, ({ set }) => ({
+      messages: [{ role: "user", content: { type: "text", text: text(set ? `「${set}」` : "") } }],
+    }));
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true, maxRequestBodySize: 1_000_000 });
   await server.connect(transport);
   const response = await transport.handleRequest(request);

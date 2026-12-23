@@ -14,6 +14,8 @@ function requireCode(text: string): string {
   if (!code) throw new HttpError(404, "share_unavailable");
   return code;
 }
+/** Sets one request may ask for. */
+const SETS_TOGETHER = 10;
 const anyObject = z.record(z.string(), z.unknown());
 
 type Handler = (request: Request, uid: string, lib: Library, params: string[]) => Promise<unknown>;
@@ -28,6 +30,10 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
 
   ["POST", /^\/sets$/, async (r, uid, lib) => lib.putSet(uid, undefined, await json(r, anyObject) as never)],
   ["POST", /^\/sets\/order$/, async (r, uid, lib) => (await lib.orderSets(uid, (await json(r, z.strictObject({ ids }))).ids), { ordered: true })],
+  ["GET", /^\/sets$/, async (r, uid, lib) => {
+    const wanted = z.array(z.string().min(1).max(80)).min(1).max(SETS_TOGETHER).parse(new URL(r.url).searchParams.get("ids")?.split(",") ?? []);
+    return { sets: await lib.setContents(uid, [...new Set(wanted)]) };
+  }],
   ["GET", /^\/sets\/([^/]+)$/, (_r, uid, lib, [id]) => lib.setContent(uid, id)],
   ["PUT", /^\/sets\/([^/]+)$/, async (r, uid, lib, [id]) => {
     await lib.requireSet(uid, id);

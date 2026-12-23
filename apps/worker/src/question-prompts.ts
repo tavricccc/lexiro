@@ -1,11 +1,11 @@
-import { LENGTH_RANGES, PASSAGE_SPECS, READING_ITEMS, type QuestionKind } from "./contract";
+import { LENGTH_RANGES, PASSAGE_SPECS, READING_ITEMS, type ComposedKind, type CustomMode, type QuestionKind } from "./contract";
 
 /** One word the brief hands to the writer, keyed by its ref. */
 interface QuestionSource { ref: string }
 import { COMMON_QUESTION_BRIEF, TEACHING_CORE } from "./question-brief";
 
 type QuestionDifficulty = 1 | 2 | 3;
-export const QUESTION_CACHE_KEY = "lexiro-questions-20261117-v27";
+export const QUESTION_CACHE_KEY = "lexiro-questions-20261223-v28";
 export const TASK_RULES = COMMON_QUESTION_BRIEF;
 const DIFFICULTY: Record<QuestionDifficulty, string> = {
   1: "Difficulty 1: direct, sufficient clues and simple high-school sentence structures.",
@@ -54,24 +54,37 @@ export function questionTurnInstruction(refs: string[], kind: QuestionKind): str
   return scope + "One complete passage set; finish individual checks, then check the set.";
 }
 
+/** How each kind built from items differs; the item modes and the teaching core are shared. */
+const COMPOSED_RULES: Record<ComposedKind, string> = {
+  mixed: `混合題 (kind "mixed"), the last reading part of the 學測: one passage of 250–350 words and 4 items on it, in the official pattern: two input items (fill in a word from the passage in the form the summary sentence needs), one multiple with 5–6 options, one write item answered in a short phrase or sentence. passage is required, and the items use at least two different modes. The passage may be one text or two short texts giving different views. The prompt of a fill-in item carries its sentence with _____ and says the form may change. A short answer has minWords omitted, reference with the shortest acceptable answers, and rubric stating what must appear.`,
+  translation: `中譯英 (kind "translation"): items are all mode write; the paper has two, 4 points each, on one connected topic, so write two items per question. prompt is one Traditional Chinese sentence that reads naturally and calls for one or two studied words plus one structure (relative clause, participle phrase, so…that, subjunctive…). reference gives 2–3 good English versions that differ in structure. rubric splits the sentence into its parts worth marking, e.g. "「長期缺乏睡眠」：a long-term lack of sleep (1 分)". No passage.`,
+  writing: `英文作文 (kind "writing"): exactly one item, mode write. prompt is in Traditional Chinese like the paper: a situation, chart or picture described in words, then what paragraph one and paragraph two must each do. minWords 120. reference is one model essay of 130–180 words in two paragraphs using the studied word naturally. rubric has 4–5 lines: 內容、組織、文法句構、字彙拼字, and what this prompt must cover. senseId is the word the topic grew from.`,
+  custom: `自由題型 (kind "custom"): you design the exercise.
+- If the user names a format, follow it. Otherwise pick what best teaches these words: collocation choice, register or tone, error spotting, sorting by usage, synonym swap, word-form typing, spelling from Chinese, sentence ordering, word–meaning matching, or your own. Vary formats across questions.
+- label is required: a short Traditional Chinese name for the format (at most 12 characters, e.g. 搭配詞判斷). Reuse the same label for the same format; existing labels come with brief.
+- instructions says how to answer when the format is new. passage (optional) is shared English text for all items.`,
+};
+
 /**
- * 自由題型: the Agent designs the exercise and writes stored-format questions
- * with put_questions. There is no output schema to fill and no blank cutting.
+ * The kinds an Agent writes in stored format with put_questions: there is no
+ * output schema to fill and no blank cutting.
  */
-export const CUSTOM_RULES = `自由題型 (kind "custom"): you design the exercise for Taiwanese high-school learners and save it with write put_questions, in stored format.
+export const composedPrompt = (kind: ComposedKind) => `${COMPOSED_RULES[kind]}
 
-Choosing the format
-- If the user names a format, follow it. Otherwise pick what best teaches these words: collocation choice, register or tone, error correction, synonym swap, word-form typing, spelling from Chinese, sentence ordering, word–meaning matching, or your own. Vary formats across questions.
-- label is a short Traditional Chinese name for the format (at most 12 characters, e.g. 搭配詞判斷). Reuse the same label for the same format; existing labels come with brief.
-- instructions (optional, Traditional Chinese) says how to answer when the format is new. passage (optional) is shared English text for all items.
-
-Shape: {kind:"custom", difficulty:1|2|3, label, instructions?, passage?, items:[1–10 items]}. Each item has mode, prompt, senseId (from brief sources), explanation (Traditional Chinese, teaches the clue), plus by mode:
-- single: options (2–6, all different), answer (index), whyWrong? ({option: reason} for wrong options).
-- multiple: options (2–8), answers (indices) — right only when exactly these are picked; the prompt says to pick all that apply. whyWrong? for wrong options only.
-- input: accepted — every acceptable answer, e.g. ["colour","color"] or ["can't","cannot"]. Case, spacing, curly quotes and a final full stop are ignored. Ask for one short word or phrase so the answer is checkable.
-- order: pieces in the right order (2–10, all different). The app shuffles them; exactly one order may be grammatical and sensible.
-- match: pairs [[left, right]] (2–8, each side all different). The app shuffles the right column; each left has only one fitting right.
+For Taiwanese high-school learners. Save with write put_questions, in stored format:
+{kind:"${kind}", difficulty:1|2|3, ${kind === "custom" ? "label" : "label?"}, title?, instructions?, passage?, items:[1–10 items]}. instructions is Traditional Chinese, one line. Each item has mode, prompt, senseId (from brief sources), explanation (Traditional Chinese, teaches the clue), plus by mode:
+${Object.entries(MODE_RULES).filter(([mode]) => kind === "custom" || kind === "mixed" || mode === "write").map(([mode, rule]) => `- ${mode}: ${rule}`).join("\n")}
 
 Teaching core
-${TEACHING_CORE}
-- For choices and match pieces, draw on setWords as well, so the learner cannot answer by spotting the one studied word.`;
+${TEACHING_CORE}${kind === "custom" || kind === "mixed" ? "\n- For choices and match pieces, draw on setWords as well, so the learner cannot answer by spotting the one studied word." : ""}`;
+
+const MODE_RULES: Record<CustomMode, string> = {
+  single: "options (2–6, all different), answer (index), whyWrong? ({option: reason} for wrong options).",
+  multiple: "options (2–8), answers (indices); the prompt says to pick all that apply. whyWrong? for wrong options only.",
+  input: `accepted — every acceptable answer, e.g. ["colour","color"] or ["can't","cannot"]. Case, spacing, curly quotes and a final full stop are ignored. Ask for one short word or phrase so the answer is checkable.`,
+  order: "pieces in the right order (2–10, all different). The app shuffles them; exactly one order may be grammatical and sensible.",
+  match: "pairs [[left, right]] (2–8, each side all different). The app shuffles the right column; each left has only one fitting right.",
+  spot: "segments (2–10, the sentence cut in order), answer (index of the one segment that is wrong), fix (what that segment should be). Every other segment must be beyond doubt.",
+  sort: "groups (2–4 short names), entries [{text, group}] (2–12, group is an index). Every group gets at least one entry and each entry fits only its own group.",
+  write: "reference (1–5 model answers), rubric? (what a marker looks for, one point per line), minWords?. The learner scores it, or you do later with score_written.",
+};

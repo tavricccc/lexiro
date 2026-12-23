@@ -1,8 +1,8 @@
 /**
  * Agent question generation. The Agent writes prose with the answers left in
  * and names each answer span; the legacy contract locates the spans, checks
- * word forms and cuts the blanks. That pipeline is kept as it is, frozen in
- * vendor/lexiro-agent-contract, and this module translates between it and
+ * word forms and cuts the blanks. That pipeline is kept as it is in
+ * legacy/generation.js, and this module translates between it and
  * the library's own shapes.
  */
 import {
