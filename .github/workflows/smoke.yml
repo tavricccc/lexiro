@@ -1,7 +1,7 @@
 name: iOS smoke
 on: { push: { branches: [ci/expo-58-smoke] } }
 permissions: { contents: read, actions: read }
-concurrency: { group: smoke, cancel-in-progress: true }
+concurrency: { group: smoke-split, cancel-in-progress: true }
 defaults: { run: { working-directory: apps/app } }
 jobs:
   smoke:
