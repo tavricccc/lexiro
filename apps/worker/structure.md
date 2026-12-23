@@ -14,6 +14,7 @@ monorepo 的後端，只保留 Agent Worker。main push 動到本目錄時由 Gi
 | `src/agent/admin.ts`、`tests-next/admin.test.ts` | 管理員 API（含 email／名稱，以及 `GET /admin/search?q=` 依 email 或名稱片段找帳號）：`GET /admin/status`（任何登入者，回 `{admin}`）、`GET /admin/overview`（帳號數、今日活躍與寫入／讀取、占用容量、`agent_paused`、停用名單、當日最忙 50 個帳號）、`PUT`／`DELETE /admin/accounts/:uid/disabled`（停用／解除，uid 只接受英數字，不能停用自己）。除 status 外一律要 verified email 在 `ADMIN_EMAILS` secret，否則 403；帳號數以有同步過的 `cloud_accounts` 計 |
 | `src/agent/account.ts` | `DELETE /account`：要求 10 分鐘內登入過（Firebase `auth_time`），刪除該 uid 的教材、blobs、操作回條、分享連結、access link、App 登入 code，並撤銷所有 MCP grant；可重複執行；保留 `disabled_accounts` |
 | `src/agent/oauth.ts`、`mcp.ts`、`instructions.ts` | S256 PKCE 登入授權、5 個精簡工具（read／create_set／write／validate／delete），action.type 分派寫入；read 一次按需讀多種資料，完整 questionPrompt 獨立取得，寫入保留 senseId、partial／atomic 與寬鬆品質門檻 |
+| `src/agent/practice.ts`、`tests-next/agent-practice.test.ts` | Agent 看練習狀況：`menu`（題型中文名、集內已有題數、學測一卷需要的題數、使用者留下的偏好）、`progress`（最不熟的字義在前）、`mistakes`（最近 10 輪沒全對的錯題與未評分的書寫題）；`score_written` 把分數與評語寫回練習紀錄，第一次評分才計入學習進度 |
 | `src/agent/query.ts` | D1 索引查詢、單字／題目搜尋、題型／難度篩選、範圍與游標分頁、巢狀欄位投影及精簡回條 |
 | `src/agent/edits.ts`、`resource-api.ts` | 單字／詞義／題目／子題 patch；單集 REST 路由及多資料 POST query，首次讀取只回摘要與操作指引 |
 | `src/agent/access.ts`、`operations.ts`、`types.ts` | per-user／per-set bearer URL、兩小時預設期限、hashed token、版本與 operation ID envelope、資料 scope |
@@ -31,7 +32,7 @@ monorepo 的後端，只保留 Agent Worker。main push 動到本目錄時由 Gi
 | `src/cloud/shares.ts` | 登入後的分享連結：建立／列出／撤銷，任何登入者持連結讀取擁有者最新同步的單字集 |
 | `src/rooms/protocol.ts`、`game-room.ts`、`api.ts` | 連線對戰：登入者建立 6 碼房間（最多 8 人），房主送出自己題庫的題目；GameRoom Durable Object 以 alarm 推進題目、伺服器判分（答案不送給玩家）、不等斷線者、重連直接回到目前題目；WebSocket 用一次性 ticket 授權 |
 | `agent-migrations/0001_agent_access.sql`、`0002_rate_limits.sql` | Agent D1 schema：URL scope／到期／撤銷與一次性 OAuth 授權請求，以及未認證端點（`/authorize`、`/oauth/register`、`/app-auth/token`）以端點＋IP 固定 60 秒視窗的計數表 `agent_rate_limits`，過期列沿用 7 天 cutoff 由 Cron 清除；與教材 migrations 分開 |
-| `src/contract/` | 與前端 `packages/contract` 相同的 zod schema 與型別（教材、題目、學習紀錄）；prompt 的字數與題型上限也從這裡讀 |
+| `src/contract/` | 與前端 `packages/contract` 相同的 zod schema 與型別（教材、題目、學習紀錄），由 `scripts/sync-contract.mjs` 複製；`formats.ts` 是題型、官方配分與篇幅，`steps.ts` 是各作答方式的判分，兩者不依賴 zod；prompt 的字數與題型上限也從這裡讀 |
 | `wrangler.agent-local.toml`、`tests-next/agent-local-entry.ts`、`agent-migrations/fixtures/local-agent.sql` | 僅本機 D1、合成帳號及資料 repository；不出現在正式入口 |
 | `tests-next/agent-d1.test.ts`、`scripts/agent-smoke.mjs` | 真 D1 batch／CAS／分頁／帳號隔離、200 筆與資料夾、前端同步互通及 HTTP OAuth／URL 驗證 |
 | `tests-next/agent-rate-limit.test.ts`、`tests-next/app-auth.test.ts` | 未認證端點限流邊界與 429 回條；App auth code 的 PKCE、單次兌換、到期與清除行為 |
@@ -44,7 +45,7 @@ monorepo 的後端，只保留 Agent Worker。main push 動到本目錄時由 Gi
 | `tests-next/app-check.test.ts` | App Check off／monitor／enforce 邊界、簽章／iss／aud／exp／sub 拒絕、缺 project number 與 Agent Worker 的 CORS 預檢允許 `X-Firebase-AppCheck` |
 | `src/http.ts` | 有界讀取及伺服器計算的 fingerprint |
 | `src/question-brief.ts`、`src/question-prompts.ts` | MCP 命題用 brief 與內建 questionPrompt；共用命題目的／正反例／逐題檢查與題型規則分檔，reading 先 skill/evidence，挖空題先 usage 定位 actual answer；共享候選完整文字先定，再以 `{option,reason}` 解析 |
-| `docs/question-prompt-purpose.md` | v20–v25 命題目的、完整正反例、真實空格流程及 WordBank 來源 ref／usage 錨點 raw v3；凍結 A/B 候選及獨立語意覆核的實測界線 |
+| `docs/question-prompt-purpose.md` | v20–v28 命題目的、完整正反例、真實空格流程及 WordBank 來源 ref／usage 錨點 raw v3；凍結 A/B 候選及獨立語意覆核的實測界線 |
 | `tests-next/game-room.test.ts`、`tests-next/set-shares.test.ts` | 真正 workerd／SQLite DO 的房間流程、斷線與重連；分享連結建立／撤銷及跨帳號讀取 |
 | `package.json`、`tsconfig.json` | 獨立套件與檢查設定 |
 | `.github/workflows/deploy-agent.yml` | 獨立 Agent 正式發布：完整驗證、兩組專用 D1 migrations、Worker 部署與 OAuth discovery；不需要 Firebase secret 或模型金鑰 |
