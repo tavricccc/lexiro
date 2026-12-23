@@ -1,23 +1,16 @@
 import { router, Stack, useLocalSearchParams } from "expo-router";
-import { useHeaderHeight } from "expo-router/react-navigation";
-import { memo, useCallback, useMemo, useState, type ReactNode } from "react";
-import {
-  Alert,
-  FlatList,
-  ScrollView,
-  StyleSheet,
-  Text,
-  useWindowDimensions,
-  View,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
-} from "react-native";
+import { useMemo, useState, type ReactNode } from "react";
+import { Alert, StyleSheet, Text, View } from "react-native";
+import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { IconButton } from "@/components/ui/button";
 import { DescriptionPoints } from "@/components/ui/description-points";
 import { CONTENT_MAX_WIDTH, EmptyState, Loaded, Screen } from "@/components/ui/layout";
+import { slideBack, slideNext } from "@/components/ui/motion";
 import { barButton, barMenu } from "@/components/ui/sheet-header";
 import { SpeakButton } from "@/components/ui/speak-button";
+import { usePageReady } from "@/components/ui/use-page-ready";
 import {
   normalizeExample,
   RELATION_KINDS,
@@ -37,15 +30,13 @@ import { colors, latin, space, type } from "@/lib/theme";
 import { searchWords, splitAtWord, starredOnTop } from "@/lib/word-list";
 import { toast } from "@/platform/toast";
 
-/** A word a page, swiped through in the order of the list it was opened from. */
+const TURN = 56;
+
+/** A word a page, turned in the order of the list it was opened from. */
 export default function WordPagesScreen() {
   const { setId = "" } = useLocalSearchParams<{ setId: string }>();
   const content = useSet(setId);
-  return (
-    <View style={styles.root}>
-      <Loaded query={content}>{(data) => <Pages content={data} />}</Loaded>
-    </View>
-  );
+  return <Loaded query={content}>{(data) => <Pages content={data} />}</Loaded>;
 }
 
 function Pages({ content }: { content: SetContent }) {
@@ -57,7 +48,8 @@ function Pages({ content }: { content: SetContent }) {
     order?: "top" | "starred";
   }>();
   const setId = content.set.id;
-  const { width, height } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const ready = usePageReady();
   const online = useOnline();
   // Fixed on opening, so a star given here does not move the page away.
   const [ids] = useState(() => {
@@ -71,8 +63,10 @@ function Pages({ content }: { content: SetContent }) {
     const all = listed.some((word) => word.id === wordId) ? listed : content.words;
     return all.map((word) => word.id);
   });
-  const [first] = useState(() => Math.max(0, ids.indexOf(wordId)));
-  const [index, setIndex] = useState(first);
+  const [{ index, step }, setPage] = useState(() => ({
+    index: Math.max(0, ids.indexOf(wordId)),
+    step: 1,
+  }));
 
   const words = useMemo(() => {
     const byId = new Map(content.words.map((word) => [word.id, word]));
@@ -81,17 +75,7 @@ function Pages({ content }: { content: SetContent }) {
   const at = Math.min(index, words.length - 1);
   const word = words.at(at);
 
-  const onScroll = ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const next = Math.round(nativeEvent.contentOffset.x / nativeEvent.layoutMeasurement.width);
-    if (next === at || next < 0 || next >= words.length) return;
-    haptics.select();
-    setIndex(next);
-  };
-
-  const renderItem = useCallback(
-    ({ item }: { item: Word }) => <WordPage word={item} width={width} height={height} />,
-    [width, height],
-  );
+  const turn = (by: 1 | -1) => setPage({ index: at + by, step: by });
 
   if (!word || !ids.includes(wordId)) {
     return (
@@ -172,40 +156,37 @@ function Pages({ content }: { content: SetContent }) {
           ],
         }}
       />
-      <FlatList
-        // A turned iPad has pages of another width; it opens again at the word shown.
-        key={width}
-        horizontal
-        pagingEnabled
-        data={words}
-        keyExtractor={(item) => item.id}
-        renderItem={renderItem}
-        getItemLayout={(_data, i) => ({ length: width, offset: width * i, index: i })}
-        initialScrollIndex={at}
-        initialNumToRender={1}
-        maxToRenderPerBatch={2}
-        windowSize={3}
-        onScroll={onScroll}
-        scrollEventThrottle={32}
-        showsHorizontalScrollIndicator={false}
-        contentInsetAdjustmentBehavior="never"
-      />
+      <Screen subject={word.id} contentContainerStyle={styles.content}>
+        <Animated.View key={word.id} entering={step > 0 ? slideNext : slideBack}>
+          <WordPage word={word} />
+        </Animated.View>
+      </Screen>
+      {ready && words.length > 1 ? (
+        <View
+          pointerEvents="box-none"
+          style={[styles.turns, { bottom: Math.max(insets.bottom, 8) + 8 }]}
+        >
+          <IconButton
+            size={TURN}
+            icon="chevron.left"
+            label="上一個單字"
+            disabled={at === 0}
+            onPress={() => turn(-1)}
+          />
+          <IconButton
+            size={TURN}
+            icon="chevron.right"
+            label="下一個單字"
+            disabled={at === words.length - 1}
+            onPress={() => turn(1)}
+          />
+        </View>
+      ) : null}
     </>
   );
 }
 
-const WordPage = memo(function WordPage({
-  word,
-  width,
-  height,
-}: {
-  word: Word;
-  /** The size of a page: all of the window, which the content scrolls in. */
-  width: number;
-  height: number;
-}) {
-  const top = useHeaderHeight();
-  const insets = useSafeAreaInsets();
+function WordPage({ word }: { word: Word }) {
   const { learning } = useLearning();
   const relations = RELATION_KINDS.map((kind) => ({
     kind,
@@ -221,15 +202,7 @@ const WordPage = memo(function WordPage({
   };
 
   return (
-    <ScrollView
-      style={{ width, height }}
-      contentContainerStyle={[
-        styles.page,
-        { paddingTop: top + 20, paddingBottom: insets.bottom + 40 },
-      ]}
-      contentInsetAdjustmentBehavior="never"
-      scrollIndicatorInsets={{ top, bottom: insets.bottom }}
-    >
+    <View style={styles.page}>
       <View style={styles.head}>
         <Text style={styles.word} accessibilityRole="header" selectable>
           {word.word}
@@ -262,9 +235,9 @@ const WordPage = memo(function WordPage({
           ))}
         </View>
       ))}
-    </ScrollView>
+    </View>
   );
-});
+}
 
 function RelationBlock({ relation, progress }: { relation: Relation; progress: string }) {
   return (
@@ -327,12 +300,21 @@ function Spoken({ text, children }: { text: string; children: ReactNode }) {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.canvas },
+  // Clears the buttons, and stays under what `Screen` takes for a footer, so its arrow sits between them.
+  content: { paddingBottom: 96 },
+  turns: {
+    position: "absolute",
+    left: 24,
+    right: 24,
+    flexDirection: "row",
+    justifyContent: "space-between",
+  },
   page: {
     width: "100%",
     maxWidth: CONTENT_MAX_WIDTH,
     alignSelf: "center",
-    paddingHorizontal: 24,
+    paddingHorizontal: 8,
+    paddingTop: 8,
     gap: space.section,
   },
   head: { flexDirection: "row", alignItems: "flex-start", gap: 12 },

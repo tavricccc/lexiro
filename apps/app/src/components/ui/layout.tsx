@@ -1,6 +1,6 @@
 import type { UseQueryResult } from "@tanstack/react-query";
 import { SymbolView, type SymbolViewProps } from "expo-symbols";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
   ScrollView,
@@ -35,7 +35,7 @@ function usePageScrollMore(
 ) {
   const padding = Number(StyleSheet.flatten([styles.content, contentContainerStyle])?.paddingBottom) || 0;
   const footer = padding >= FOOTER_PADDING ? FOOTER_HEIGHT : 0;
-  const { scrollProps, more, scrollToEnd } = useScrollMore({
+  const { scrollProps, more, scrollToEnd, scrollToTop } = useScrollMore({
     underHeader: true,
     blank: padding - footer,
     onScroll: onScroll ?? undefined,
@@ -43,6 +43,7 @@ function usePageScrollMore(
   const bottom = useScrollMoreInset() + footer;
   return {
     scrollProps,
+    scrollToTop,
     button: <ScrollMore visible={more} onPress={scrollToEnd} bottom={bottom} />,
   };
 }
@@ -56,11 +57,26 @@ export function PageCover() {
 export function Screen({
   children,
   showOffline = true,
+  subject,
   ...props
-}: ScrollViewProps & { children: ReactNode; showOffline?: boolean }) {
+}: ScrollViewProps & {
+  children: ReactNode;
+  showOffline?: boolean;
+  /** What the page is about: another one starts at the top, in the same scroll view, which holds the edge effects. */
+  subject?: string;
+}) {
   const ready = usePageReady();
   const [instant] = useState(ready);
-  const { scrollProps, button } = usePageScrollMore(props.contentContainerStyle, props.onScroll);
+  const { scrollProps, scrollToTop, button } = usePageScrollMore(
+    props.contentContainerStyle,
+    props.onScroll,
+  );
+  const shown = useRef(subject);
+  useLayoutEffect(() => {
+    if (shown.current === subject) return;
+    shown.current = subject;
+    scrollToTop();
+  }, [subject, scrollToTop]);
   return (
     <>
       <ScrollView

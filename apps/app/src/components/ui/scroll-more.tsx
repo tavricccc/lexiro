@@ -97,6 +97,10 @@ export function useScrollMore({
     view.current?.scrollTo({ y: Math.max(start, content + end - height), animated: true });
   }, [start, end]);
 
+  const scrollToTop = useCallback(() => {
+    view.current?.scrollTo({ y: start, animated: false });
+  }, [start]);
+
   /** Where the view stands and how far it goes, read when needed. */
   const position = useCallback(() => {
     const { offset, height, content } = metrics.current;
@@ -117,6 +121,7 @@ export function useScrollMore({
     height,
     position,
     scrollToEnd,
+    scrollToTop,
     scrollToMiddle,
     scrollProps: {
       ref,
