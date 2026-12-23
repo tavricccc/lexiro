@@ -5,50 +5,46 @@ concurrency: { group: smoke, cancel-in-progress: true }
 defaults: { run: { working-directory: apps/app } }
 jobs:
   smoke:
+    strategy: { fail-fast: false, matrix: { part: [usage, test2Drag, test3Exam, test4Kinds] } }
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - id: app
-        uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v4
         with:
           path: apps/app/Lexiro.app
+          fail-on-cache-miss: true
           key: smoke-${{ hashFiles('apps/app/package-lock.json', 'apps/app/src/**', 'apps/app/metro.config.js', 'apps/app/smoke/*.js') }}
-      - if: steps.app.outputs.cache-hit != 'true'
-        uses: actions/setup-node@v4
-        with: { node-version: 24, cache: npm, cache-dependency-path: apps/app/package-lock.json }
-      - if: steps.app.outputs.cache-hit != 'true'
-        run: |
-          npm ci
-          npx expo prebuild --platform ios --clean
-          cd ios
-          set -o pipefail
-          xcodebuild -workspace Lexiro.xcworkspace -scheme Lexiro -configuration Release -sdk iphonesimulator \
-            -destination "generic/platform=iOS Simulator" -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=NO | tail -n 60
-          cp -R build/Build/Products/Release-iphonesimulator/Lexiro.app ../Lexiro.app
-      - if: steps.app.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with: { path: apps/app/Lexiro.app, key: "${{ steps.app.outputs.cache-primary-key }}" }
       - name: Start the simulator
-        timeout-minutes: 12
+        timeout-minutes: 10
         run: |
-          mkdir -p /tmp/smoke
+          mkdir -p /tmp/smoke; sysctl -n hw.ncpu hw.memsize
           id=$(xcrun simctl list devices available -j | node -pe 'const d=JSON.parse(require("fs").readFileSync(0)).devices;Object.values(d).flat().find(x=>x.name==="iPhone 17").udid')
           echo "SIM=$id" >> "$GITHUB_ENV"
-          xcrun simctl boot "$id"; xcrun simctl bootstatus "$id" -b | tail -1
-          xcrun simctl install "$id" Lexiro.app
-          xcrun simctl launch "$id" app.lexiro.ios
-          sleep 12; xcrun simctl io "$id" screenshot /tmp/smoke/00-launch.png
+          time xcrun simctl boot "$id"; time xcrun simctl bootstatus "$id" -b | tail -1
+          time xcrun simctl install "$id" Lexiro.app
+      - name: Usage
+        if: matrix.part == 'usage'
+        timeout-minutes: 6
+        run: |
+          top -l 2 -n 8 -o cpu -stats pid,command,cpu,mem | tail -9
+          xcrun simctl launch "$SIM" app.lexiro.ios
+          for i in 1 2 3 4 5 6; do sleep 5; echo "t=$((i*5))"; ps -Ao pid,%cpu,rss,comm | grep "Lexiro.app/Lexiro" | grep -v grep; uptime; done
+          perl -e 'alarm 40; exec @ARGV' xcrun simctl io "$SIM" screenshot /tmp/smoke/00-launch.png || true
+          pid=$(pgrep -f "Lexiro.app/Lexiro" | head -1); perl -e 'alarm 40; exec @ARGV' sample "$pid" 3 -file /tmp/smoke/sample.txt || true
+          top -l 2 -n 12 -o cpu -stats pid,command,cpu,mem | tail -13
       - name: Drive it
-        timeout-minutes: 18
+        if: matrix.part != 'usage'
+        timeout-minutes: 12
         working-directory: apps/app/smoke/ui
         run: |
-          which xcodegen || brew install xcodegen
+          which xcodegen >/dev/null || brew install xcodegen >/dev/null
           xcodegen
-          set -o pipefail
-          xcodebuild test -project Smoke.xcodeproj -scheme Smoke -destination "id=$SIM" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/smoke/test.log | grep -E "error:|Test Case|TEST|Executed"
+          (while sleep 30; do uptime; ps -Ao %cpu,rss,comm | sort -rn | head -4; done) &
+          xcodebuild test -project Smoke.xcodeproj -scheme Smoke -destination "id=$SIM" -only-testing:Tests/Tests/${{ matrix.part }} \
+            -parallel-testing-enabled NO -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300 CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/smoke/test.log | grep -E "error:|Test Case|TEST|Executed|t = "
+          exit ${PIPESTATUS[0]}
       - if: always()
-        run: cp ~/Library/Logs/DiagnosticReports/Lexiro* /tmp/smoke/ 2>/dev/null || true
-      - if: always()
+        timeout-minutes: 3
         uses: actions/upload-artifact@v4
-        with: { name: smoke, path: /tmp/smoke, retention-days: 1 }
+        with: { name: "smoke-${{ matrix.part }}", path: /tmp/smoke, retention-days: 1 }
