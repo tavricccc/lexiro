@@ -1,16 +1,12 @@
 import { z } from "zod";
 import { COMPOSED_KINDS } from "./formats";
+import { DEFAULT_PREFS, RELATION_KINDS, SET_HUES, SET_ICONS, type RelationKind } from "./values";
 import { normalizePos, type Example } from "./words";
 
 const id = z.string().trim().min(1).max(80);
 const text = (max: number) => z.string().trim().min(1).max(max);
 const optionalText = (max: number) =>
   z.string().trim().max(max).optional().transform((value) => value || undefined);
-
-export const SET_HUES = ["rose", "amber", "mint", "sky", "violet"] as const;
-export const SET_ICONS = ["books", "graduation-cap", "briefcase", "bookmark-simple", "airplane-tilt", "newspaper"] as const;
-export type SetHue = (typeof SET_HUES)[number];
-export type SetIcon = (typeof SET_ICONS)[number];
 
 export const folderInput = z.strictObject({
   name: text(80),
@@ -50,9 +46,6 @@ export const exampleInput = z.union([
   }).transform(({ en, zh }): Example => (zh ? { en, zh } : { en })),
 ]);
 export type ExampleInput = z.input<typeof exampleInput>;
-
-export const RELATION_KINDS = ["phrase", "derivative", "synonym", "antonym"] as const;
-export type RelationKind = (typeof RELATION_KINDS)[number];
 
 export const relationInput = z.strictObject({
   id: id.optional(),
@@ -213,20 +206,18 @@ export function questionSenseIds(question: Pick<Question, "kind"> & ({ senseId: 
 
 export const prefsInput = z.strictObject({
   /** Questions per practice round. */
-  practiceSize: z.number().int().min(5).max(100).default(20),
+  practiceSize: z.number().int().min(5).max(100).default(DEFAULT_PREFS.practiceSize),
   /** Show the Chinese meaning under each word in a set's list. */
-  showMeanings: z.boolean().default(true),
-  theme: z.enum(["system", "light", "dark"]).default("system"),
+  showMeanings: z.boolean().default(DEFAULT_PREFS.showMeanings),
+  theme: z.enum(["system", "light", "dark"]).default(DEFAULT_PREFS.theme),
   /** When a passage shows its answers: once it is filled, or blank by blank. */
-  passageCheck: z.enum(["whole", "each"]).default("whole"),
+  passageCheck: z.enum(["whole", "each"]).default(DEFAULT_PREFS.passageCheck),
   /** Go on by itself after a right answer. */
-  autoNext: z.boolean().default(false),
+  autoNext: z.boolean().default(DEFAULT_PREFS.autoNext),
   /** What the learner wants from question writing, in their own words; an Agent reads it before asking. */
-  agentNote: z.string().trim().max(500).default(""),
+  agentNote: z.string().trim().max(500).default(DEFAULT_PREFS.agentNote),
 });
 export type Prefs = z.output<typeof prefsInput>;
-export const defaultPrefs = (): Prefs => prefsInput.parse({});
-
 /** GET /library: every folder and set, without their words. */
 export interface LibraryIndex {
   revision: number;

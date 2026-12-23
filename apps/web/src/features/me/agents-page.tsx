@@ -2,15 +2,51 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Copy, LinkBreak, Robot } from "@phosphor-icons/react";
 import { toast } from "sonner";
-import { Button, ConfirmDialog, EmptyState, ListGroup, ListRow, Panel, useLast, type ActionStatus } from "design-kit";
+import { Button, ConfirmDialog, EmptyState, ListGroup, ListRow, Panel, Reveal, Textarea, useLast, type ActionStatus } from "design-kit";
 import { api, errorMessage } from "@/data/api";
 import { AGENT_EXAMPLES } from "@/domain/agent-examples";
 import { workerUrl } from "@/data/config";
+import { savePrefs } from "@/data/prefs";
+import { usePrefs } from "@/data/queries";
+import { useOnline } from "@/ui/offline-banner";
 import { Loaded, Page } from "@/ui/page";
 
 interface Connection { id: string; clientId: string; clientName: string; createdAt: number }
 
+/** What the learner wants from question writing; assistants read it before asking, and may save it themselves. */
+function PreferenceNote({ saved }: { saved: string }) {
+  const online = useOnline();
+  const [draft, setDraft] = useState<string | null>(null);
+  const [status, setStatus] = useState<ActionStatus>("idle");
+  const note = draft ?? saved;
+  const save = async () => {
+    setStatus("loading");
+    try {
+      await savePrefs({ agentNote: note.trim() });
+      setDraft(null);
+      toast.success("已儲存");
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      setStatus("idle");
+    }
+  };
+  return (
+    <Panel className="grid gap-3">
+      <label className="grid gap-1" htmlFor="agent-note">
+        <span className="text-sm font-medium">出題偏好</span>
+        <span className="text-[0.8125rem] text-ink-muted">寫了之後，助理出題前就不用再問你。</span>
+      </label>
+      <Textarea className="min-h-20" disabled={!online} id="agent-note" maxLength={500} onChange={(event) => setDraft(event.target.value)} placeholder="每次 10 題，多一點文意選填和改錯，難度中等，解析寫短一點" value={note} />
+      <Reveal open={note.trim() !== saved}>
+        <Button className="justify-self-start" onClick={() => void save()} status={status} variant="primary">儲存</Button>
+      </Reveal>
+    </Panel>
+  );
+}
+
 export default function AgentsPage() {
+  const prefs = usePrefs();
   const connections = useQuery({ queryKey: ["connections"], queryFn: () => api<{ connections: Connection[] }>("/connections").then((r) => r.connections) });
   const [revoking, setRevoking] = useState<Connection | null>(null);
   const asked = useLast(revoking);
@@ -41,6 +77,7 @@ export default function AgentsPage() {
         </div>
         <p className="text-[0.8125rem] text-ink-muted">在助理的「新增連接器」貼上這個網址，依指示用你的 Lexiro 帳號登入並允許存取即可。</p>
       </Panel>
+      {prefs.data ? <PreferenceNote saved={prefs.data.agentNote} /> : null}
       <ListGroup footer="連上之後直接用中文跟助理說。助理刪除東西前會先問你。" title="可以這樣請助理">
         {AGENT_EXAMPLES.map((example) => (
           <li className="flex items-start gap-3 px-4 py-3" key={example.title}>

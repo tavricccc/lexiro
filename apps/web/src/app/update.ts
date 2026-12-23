@@ -1,14 +1,9 @@
-/** How long opening waits to hear whether there is a newer version. */
-const CHECK_LIMIT_MS = 3_000;
-/** How long it waits for that version to download and take over. */
-const INSTALL_LIMIT_MS = 30_000;
+/** How long the switch to a downloaded version may take before the page opens as it is. */
+const SWITCH_LIMIT_MS = 3_000;
 /** A page left this long may be reloaded when it is looked at again. */
 const AWAY_MS = 10 * 60_000;
 
 const supported = () => import.meta.env.PROD && "serviceWorker" in navigator;
-
-const within = <T>(work: Promise<T>, ms: number) =>
-  Promise.race([work, new Promise<undefined>((resolve) => setTimeout(resolve, ms))]);
 
 /** Resolves once the worker has finished installing, or failed to. */
 function installed(worker: ServiceWorker) {
@@ -30,31 +25,39 @@ export function applyUpdate(waiting: ServiceWorker, then = () => window.location
 }
 
 /**
- * Opening's own update: checks for a newer version and, when there is one, gets
- * it and reloads into it. Resolves only when the page should open as it is (up
- * to date, offline, first visit, or past a limit); one that installs later waits
- * for the next opening.
+ * Moves into a version that was already downloaded, before anything is drawn.
+ * Without one this is a local read, so it does not hold the page back.
+ * Resolves when the page should open as it is.
  */
-export async function updateOnOpen(onUpdating: () => void): Promise<void> {
+export async function takeDownloaded(): Promise<void> {
+  if (!supported() || !navigator.serviceWorker.controller) return;
+  const waiting = (await navigator.serviceWorker.getRegistration())?.waiting;
+  if (!waiting) return;
+  applyUpdate(waiting);
+  await new Promise((resolve) => setTimeout(resolve, SWITCH_LIMIT_MS));
+}
+
+/**
+ * Looks for a newer version behind the page and downloads it. When it is ready
+ * and the page has not been touched since it opened, the page moves to it;
+ * otherwise it waits for the next opening.
+ */
+export async function updateBehind(): Promise<void> {
   if (!supported()) return;
-  const registering = navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => undefined);
-  // A first visit has nothing older to replace; the worker installs behind the page.
-  if (!navigator.serviceWorker.controller || !navigator.onLine) return;
-  const registration = await within(registering, CHECK_LIMIT_MS);
-  if (!registration) return;
-  if (!registration.waiting && !registration.installing)
-    await within(registration.update().catch(() => undefined), CHECK_LIMIT_MS);
-  if (!registration.waiting && !registration.installing) return;
-  onUpdating();
-  let expired = false;
-  await within((async () => {
+  const replacing = !!navigator.serviceWorker.controller;
+  let touched = false;
+  const touch = () => { touched = true; };
+  const events = ["pointerdown", "keydown"] as const;
+  for (const event of events) window.addEventListener(event, touch, { capture: true, once: true });
+  try {
+    const registration = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+    if (!replacing) return;
+    if (!registration.installing) await registration.update();
     if (registration.installing) await installed(registration.installing);
-    const waiting = registration.waiting;
-    if (!waiting || expired) return;
-    // Past the limit the page is in use, so a late takeover must not reload it.
-    await new Promise<never>(() => applyUpdate(waiting, () => { if (!expired) window.location.reload(); }));
-  })(), INSTALL_LIMIT_MS);
-  expired = true;
+    if (registration.waiting && !touched) applyUpdate(registration.waiting);
+  } finally {
+    for (const event of events) window.removeEventListener(event, touch, { capture: true });
+  }
 }
 
 /** Keeps a page that stays open for days up to date, never while it is being used. */

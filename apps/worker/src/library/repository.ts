@@ -213,18 +213,28 @@ export class Library {
   }
 
   async setContent(uid: string, setId: string): Promise<SetContent> {
-    const [set, words, questions] = await this.db.batch([
+    const [content] = await this.setContents(uid, [setId]);
+    if (!content) throw httpError(404, "set_not_found", `Set ${setId} does not exist`);
+    return content;
+  }
+
+  /** Several sets in one read; one that does not exist is left out. */
+  async setContents(uid: string, setIds: string[]): Promise<SetContent[]> {
+    const results = await this.db.batch(setIds.flatMap((setId) => [
       this.db.prepare("SELECT * FROM sets WHERE uid=? AND id=?").bind(uid, setId),
       this.db.prepare("SELECT id,set_id,word,starred,senses,relations,updated_at FROM words WHERE uid=? AND set_id=?").bind(uid, setId),
       this.db.prepare("SELECT id,set_id,kind,difficulty,body,created_at,updated_at FROM questions WHERE uid=? AND set_id=? ORDER BY created_at,id").bind(uid, setId),
-    ]);
-    const row = set.results[0] as SetRow | undefined;
-    if (!row) throw httpError(404, "set_not_found", `Set ${setId} does not exist`);
-    return {
-      set: setValue(row),
-      words: (words.results as unknown as WordRow[]).map(wordValue).sort((a, b) => compareWords(a.word, b.word)),
-      questions: (questions.results as unknown as QuestionRow[]).map(questionValue),
-    };
+    ]));
+    return setIds.flatMap((_, index) => {
+      const [set, words, questions] = results.slice(index * 3, index * 3 + 3);
+      const row = set.results[0] as SetRow | undefined;
+      if (!row) return [];
+      return [{
+        set: setValue(row),
+        words: (words.results as unknown as WordRow[]).map(wordValue).sort((a, b) => compareWords(a.word, b.word)),
+        questions: (questions.results as unknown as QuestionRow[]).map(questionValue),
+      }];
+    });
   }
 
   // ---- folders ----------------------------------------------------------

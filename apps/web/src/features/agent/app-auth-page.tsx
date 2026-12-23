@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import { GoogleLogo } from "@phosphor-icons/react";
-import type { UserCredential } from "firebase/auth";
+import { getRedirectResult, GoogleAuthProvider, type UserCredential } from "firebase/auth";
 import { Button, EmptyState, Panel, type ActionStatus } from "design-kit";
 import { appCheckHeaders } from "@/data/app-check";
-import { popupOrRedirect, sameOriginAuth } from "@/data/auth";
+import { firebaseAuth, popupOrRedirect } from "@/data/firebase";
 import { workerUrl } from "@/data/config";
 import { Brand } from "@/ui/brand";
 import { Page } from "@/ui/page";
@@ -30,7 +30,6 @@ function isAppRedirect(value: string): boolean {
 }
 
 async function handOff(result: UserCredential, challenge: string, redirect: string) {
-  const { GoogleAuthProvider } = await import("firebase/auth");
   const googleIdToken = GoogleAuthProvider.credentialFromResult(result)?.idToken;
   if (!googleIdToken) throw new Error(FAILED);
   const response = await fetch(`${workerUrl}/app-auth/codes`, {
@@ -65,9 +64,7 @@ export default function AppAuthPage() {
     const saved = pending;
     setStatus("loading");
     void (async () => {
-      const auth = sameOriginAuth();
-      const { getRedirectResult } = await import("firebase/auth");
-      const result = auth ? await getRedirectResult(auth) : null;
+      const result = await getRedirectResult(firebaseAuth());
       if (!result) throw new Error(FAILED);
       await handOff(result, saved.challenge, saved.redirect);
     })().catch(() => { setError(FAILED); setStatus("idle"); });
@@ -77,12 +74,9 @@ export default function AppAuthPage() {
     setStatus("loading");
     setError("");
     try {
-      const auth = sameOriginAuth();
-      if (!auth) throw new Error(FAILED);
-      const runtime = await import("firebase/auth");
-      const provider = new runtime.GoogleAuthProvider();
+      const provider = new GoogleAuthProvider();
       provider.setCustomParameters({ prompt: "select_account" });
-      const result = await popupOrRedirect(auth, provider, () => {
+      const result = await popupOrRedirect(firebaseAuth(), provider, () => {
         sessionStorage.setItem(PENDING_KEY, JSON.stringify({ challenge, redirect }));
       });
       if (result) await handOff(result, challenge, redirect);

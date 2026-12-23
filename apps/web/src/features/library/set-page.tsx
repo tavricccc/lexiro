@@ -39,6 +39,9 @@ export default function SetPage() {
   const { setId = "" } = useParams();
   const content = useSet(setId);
   const library = useLibrary();
+  // Asked for along with the set: the list waits for it, so hidden meanings never flash by.
+  const prefs = usePrefs();
+  const showMeanings = prefs.isPending ? undefined : prefs.data?.showMeanings ?? true;
   const online = useOnline();
   const [share, setShare] = useState(false);
   const [moving, setMoving] = useState<MoveTarget | null>(null);
@@ -86,14 +89,14 @@ export default function SetPage() {
         </span>
       ) : name}
     >
-      <Loaded query={content}>{(data) => <SetBody content={data} />}</Loaded>
+      <Loaded query={content}>{(data) => (showMeanings === undefined ? null : <SetBody content={data} showMeanings={showMeanings} />)}</Loaded>
       {content.data ? <ShareSheet onOpenChange={setShare} open={share} set={content.data.set} /> : null}
       <MoveSheet onClose={() => setMoving(null)} target={moving} />
     </Page>
   );
 }
 
-function SetBody({ content }: { content: SetContent }) {
+function SetBody({ content, showMeanings }: { content: SetContent; showMeanings: boolean }) {
   const [params, setParams] = useSearchParams();
   const [query, setQuery] = useState("");
   const tab: Tab = params.get("tab") === "questions" ? "questions" : "words";
@@ -128,7 +131,7 @@ function SetBody({ content }: { content: SetContent }) {
       </div>
       <Pane className="grid grid-cols-[minmax(0,1fr)] gap-4" direction={direction} step={tab}>
         {tab === "words" ? (
-          <WordList content={content} query={query} />
+          <WordList showMeanings={showMeanings} content={content} query={query} />
         ) : (
           <>
             <QuestionList content={content} query={query} />
@@ -163,10 +166,9 @@ export function meaningLine(word: Word, supplementary?: boolean): string {
   return [...groups].map(([pos, meanings]) => `${pos} ${meanings.join("；")}`).join(" · ");
 }
 
-function WordList({ content, query }: { content: SetContent; query: string }) {
+function WordList({ content, query, showMeanings }: { content: SetContent; query: string; showMeanings: boolean }) {
   const setId = content.set.id;
   const online = useOnline();
-  const showMeanings = usePrefs().data?.showMeanings ?? true;
   const [starredFirst, setStarredFirst] = useStarredFirst();
   const [selected, setSelected] = useState<Set<string> | null>(null);
   const [copying, setCopying] = useState(false);

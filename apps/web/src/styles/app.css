@@ -1,6 +1,3 @@
-@import "../../node_modules/harmonyos-sans-webfont-splitted/dist/HarmonyOS_Sans_TC/Regular.css";
-@import "../../node_modules/harmonyos-sans-webfont-splitted/dist/HarmonyOS_Sans_TC/Medium.css";
-@import "../../node_modules/harmonyos-sans-webfont-splitted/dist/HarmonyOS_Sans_TC/Bold.css";
 @import "tailwindcss";
 @import "design-kit/styles.css";
 @import "./stage.css";
@@ -43,12 +40,9 @@ html { font-size: 93.75%; }
 
 /* The update screen, the same as the app's. */
 .update-mark { animation: update-breathe var(--motion-sweep) ease-in-out infinite alternate; }
-.update-track > i { animation: update-sweep var(--motion-sweep) var(--ease-move) infinite; }
 @keyframes update-breathe { to { opacity: 0.55; } }
-@keyframes update-sweep { from { translate: -100%; } to { translate: 250%; } }
 @media (prefers-reduced-motion: reduce) {
   .update-mark { animation: none; }
-  .update-track > i { width: 100%; animation: update-breathe var(--motion-pulse) ease-in-out infinite alternate; }
 }
 
 :root {

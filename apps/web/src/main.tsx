@@ -7,6 +7,9 @@ import { setKitNavigation } from "./app/root";
 import { routerNavigation } from "./app/navigation";
 import "./styles/app.css";
 
+// The page draws in the system font meanwhile.
+void import("./styles/fonts.css");
+
 const router = createBrowserRouter(routes);
 setKitNavigation(routerNavigation(router));
 

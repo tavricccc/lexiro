@@ -29,6 +29,18 @@ export type CustomMode = (typeof CUSTOM_MODES)[number];
 /** Every kind a stored question can have. */
 export const STORED_KINDS = [...QUESTION_KINDS, ...COMPOSED_KINDS] as const;
 export type StoredKind = (typeof STORED_KINDS)[number];
+/** What each kind is called on the paper and in the apps. */
+export const KIND_LABELS: Record<StoredKind, string> = {
+  vocabulary: "詞彙題",
+  cloze: "綜合測驗",
+  wordBank: "文意選填",
+  discourse: "篇章結構",
+  reading: "閱讀測驗",
+  mixed: "混合題",
+  translation: "中譯英",
+  writing: "英文作文",
+  custom: "自由題型",
+};
 export const isComposedKind = (kind: string): kind is ComposedKind => (COMPOSED_KINDS as readonly string[]).includes(kind);
 /** Narrows a question, or a card made from one, to the kinds built from items. */
 export const isComposed = <Q extends { kind: string }>(question: Q): question is Extract<Q, { kind: ComposedKind }> => isComposedKind(question.kind);

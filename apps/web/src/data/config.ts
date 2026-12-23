@@ -17,3 +17,7 @@ export const appCheckSiteKey = (env.NEXT_PUBLIC_FIREBASE_APPCHECK_SITE_KEY as st
 export const workerUrl = ((env.NEXT_PUBLIC_AGENT_WORKER_URL as string | undefined) ?? "").trim().replace(/\/$/, "");
 
 export const isConfigured = () => Boolean(firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.appId && workerUrl);
+
+/** Dev-only fake account and Worker (src/data/mock.ts), on with `NEXT_PUBLIC_MOCK=true`; never in production. */
+export const mockEnabled = env.DEV && env.NEXT_PUBLIC_MOCK === "true";
+export const mockAccount = { uid: "mock", name: "Tavric", email: "demo@lexiro.local", photo: null };

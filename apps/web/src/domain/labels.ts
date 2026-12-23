@@ -1,4 +1,6 @@
-import type { PracticeTask, RelationKind, StoredKind } from "@lexiro/contract";
+import { KIND_LABELS, type PracticeTask, type RelationKind } from "@lexiro/contract";
+
+export { KIND_LABELS };
 
 export const RELATION_LABELS: Record<RelationKind, string> = {
   phrase: "片語",
@@ -12,18 +14,6 @@ export const RELATION_BADGES: Record<RelationKind, string> = {
   derivative: "衍",
   synonym: "似",
   antonym: "反",
-};
-
-export const KIND_LABELS: Record<StoredKind, string> = {
-  vocabulary: "詞彙題",
-  cloze: "綜合測驗",
-  wordBank: "文意選填",
-  discourse: "篇章結構",
-  reading: "閱讀測驗",
-  mixed: "混合題",
-  translation: "中譯英",
-  writing: "英文作文",
-  custom: "自由題型",
 };
 
 export const TASK_LABELS: Record<PracticeTask, string> = {

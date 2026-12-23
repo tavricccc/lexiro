@@ -24,6 +24,14 @@ describe("library API", () => {
     expect(content.words.map((w: any) => [w.word, w.senses[0].pos])).toEqual([["bank", "n."]]);
   });
 
+  it("reads several sets at once and leaves out one that is gone", async () => {
+    const uid = randomUUID(), lib = new Library(db, { unlimited: true });
+    const ids = [];
+    for (const name of ["A", "B"]) ids.push((await call(lib, uid, "POST", "/sets", { name }))!.body.id);
+    const { sets } = (await call(lib, uid, "GET", `/sets?ids=${[...ids, "gone"].join(",")}`))!.body;
+    expect(sets.map((content: any) => content.set.name)).toEqual(["A", "B"]);
+  });
+
   it("names the revision a write moved from and to, and lists starred words", async () => {
     const uid = randomUUID();
     const send = (method: string, path: string, body?: unknown) =>

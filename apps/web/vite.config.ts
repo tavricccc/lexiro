@@ -61,6 +61,8 @@ export default defineConfig(({ mode }) => ({
       { find: "@", replacement: path("./src") },
     ],
   },
+  // React and the router change only with a dependency update, so a release does not download them again.
+  build: { rolldownOptions: { output: { codeSplitting: { groups: [{ name: "react", test: /node_modules[\\/](react|react-dom|react-router|scheduler)[\\/]/ }] } } } },
   server: { host: "0.0.0.0", port: 3000 },
   preview: { port: 3000 },
   plugins: [

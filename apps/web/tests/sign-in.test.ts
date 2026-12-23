@@ -8,7 +8,7 @@ vi.mock("firebase/auth", async (original) => ({
   signInWithRedirect: redirect,
 }));
 
-const { popupOrRedirect } = await import("@/data/auth");
+const { popupOrRedirect } = await import("@/data/firebase");
 const auth = {} as never;
 const provider = {} as never;
 const closing = Object.assign(new Error("The database connection is closing."), { name: "InvalidStateError" });

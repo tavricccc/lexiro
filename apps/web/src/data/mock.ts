@@ -6,10 +6,6 @@ import { defaultPrefs } from "@lexiro/contract";
 import type { LibraryIndex, Prefs, Question, SetContent, SetSummary, Word } from "@lexiro/contract";
 import type { Learning, RoundRecord } from "@lexiro/contract";
 
-export const mockEnabled = import.meta.env.DEV && import.meta.env.NEXT_PUBLIC_MOCK === "true";
-
-export const mockAccount = { uid: "mock", name: "Tavric", email: "demo@lexiro.local", photo: null };
-
 const now = new Date().toISOString();
 const dayOffset = (n: number) => {
   const d = new Date();
@@ -197,6 +193,7 @@ export async function mockApi(path: string, init: { method?: string; json?: unkn
     }
     if (path === "/starred") return { words: Object.values(contents).flatMap((content) => content.words.filter((word) => word.starred)) };
     if (path === "/admin/status") return { admin: false };
+    if (path.startsWith("/sets?ids=")) return { sets: path.slice(10).split(",").flatMap((id) => contents[decodeURIComponent(id)] ?? []) };
     if (set && contents[decodeURIComponent(set[1]!)]) return contents[decodeURIComponent(set[1]!)];
     if (path.endsWith("/share")) return { id: shared ? MOCK_CODE : null };
     if (path === `/shared/${MOCK_CODE}`) return { ...contents.toeic, set: { ...contents.toeic!.set, id: "someone-else" } };

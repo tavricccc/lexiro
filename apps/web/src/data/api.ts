@@ -1,7 +1,6 @@
 import { appCheckHeaders } from "./app-check";
 import { idToken } from "./auth";
-import { workerUrl } from "./config";
-import { mockApi, mockEnabled } from "./mock";
+import { mockEnabled, workerUrl } from "./config";
 
 /** A Worker refusal or a failed request, with a message fit to show. */
 export class ApiError extends Error {
@@ -82,7 +81,7 @@ export async function api<T>(
   } = {},
 ): Promise<T> {
   const { auth = true, json, onRevision, onProgress, ...rest } = init;
-  if (mockEnabled) return mockApi(path, { method: rest.method, json }) as Promise<T>;
+  if (import.meta.env.DEV && mockEnabled) return (await import("./mock")).mockApi(path, { method: rest.method, json }) as Promise<T>;
   for (let attempt = 0; attempt < 2; attempt++) {
     const headers = new Headers(rest.headers);
     if (json !== undefined) headers.set("Content-Type", "application/json");

@@ -1,0 +1,4 @@
+/* 39 files a weight, each fetched when a page shows its characters. Loaded apart from app.css: it is only addresses, and the first paint need not wait for them. */
+@import "../../node_modules/harmonyos-sans-webfont-splitted/dist/HarmonyOS_Sans_TC/Regular.css";
+@import "../../node_modules/harmonyos-sans-webfont-splitted/dist/HarmonyOS_Sans_TC/Medium.css";
+@import "../../node_modules/harmonyos-sans-webfont-splitted/dist/HarmonyOS_Sans_TC/Bold.css";
