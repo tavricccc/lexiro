@@ -1,0 +1,51 @@
+name: iOS smoke
+on: { push: { branches: [ci/expo-58-smoke] } }
+permissions: { contents: read, actions: read }
+defaults: { run: { working-directory: apps/app } }
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - id: app
+        uses: actions/cache@v4
+        with:
+          path: apps/app/Lexiro.app
+          key: smoke-${{ hashFiles('apps/app/package-lock.json', 'apps/app/src/**', 'apps/app/metro.config.js', 'apps/app/smoke/*.js') }}
+      - if: steps.app.outputs.cache-hit != 'true'
+        uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm, cache-dependency-path: apps/app/package-lock.json }
+      - if: steps.app.outputs.cache-hit != 'true'
+        run: |
+          npm ci
+          npx expo prebuild --platform ios --clean
+          cd ios
+          set -o pipefail
+          xcodebuild -workspace Lexiro.xcworkspace -scheme Lexiro -configuration Release -sdk iphonesimulator \
+            -destination "generic/platform=iOS Simulator" -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=NO | tail -n 150
+          cp -R build/Build/Products/Release-iphonesimulator/Lexiro.app ../Lexiro.app
+      - name: Start the simulator
+        run: |
+          mkdir -p out
+          id=$(xcrun simctl list devices available -j | node -pe 'const d=JSON.parse(require("fs").readFileSync(0)).devices;Object.values(d).flat().find(x=>x.name==="iPhone 17").udid')
+          echo "SIM=$id" >> "$GITHUB_ENV"
+          xcrun simctl boot "$id"; xcrun simctl bootstatus "$id" -b | tail -1
+          xcrun simctl install "$id" Lexiro.app
+          xcrun simctl launch "$id" app.lexiro.ios
+          sleep 15; xcrun simctl io "$id" screenshot out/00-launch.png
+          xcrun simctl spawn "$id" launchctl list | grep lexiro
+      - name: Drive it
+        run: |
+          curl -fsSL https://get.maestro.mobile.dev | bash
+          export PATH="$PATH:$HOME/.maestro/bin" MAESTRO_CLI_NO_ANALYTICS=1
+          cd out
+          for f in ../smoke/flow*.yaml; do maestro --device "$SIM" test "$f" || touch failed; done
+          maestro --device "$SIM" hierarchy > hierarchy.json || true
+          xcrun simctl io "$SIM" screenshot 99-end.png
+          test ! -e failed
+      - if: always()
+        run: cp -R ~/.maestro/tests out/ 2>/dev/null || true; cp ~/Library/Logs/DiagnosticReports/Lexiro* out/ 2>/dev/null || true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: smoke, path: apps/app/out, retention-days: 1 }

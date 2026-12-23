@@ -1,0 +1,23 @@
+appId: app.lexiro.ios
+---
+- launchApp
+- waitForAnimationToEnd
+- takeScreenshot: 01-today
+- openLink: lexiroapp://library
+- waitForAnimationToEnd
+- takeScreenshot: 02-library
+- openLink: lexiroapp://library/gsat
+- waitForAnimationToEnd
+- takeScreenshot: 03-set
+- openLink: lexiroapp://me/preferences
+- waitForAnimationToEnd
+- takeScreenshot: 04-prefs
+- openLink: lexiroapp://me/agents
+- waitForAnimationToEnd
+- takeScreenshot: 05-agents
+- openLink: lexiroapp://practice?set=gsat&task=wordBank
+- waitForAnimationToEnd
+- takeScreenshot: 06-setup
+- tapOn: "開始練習"
+- waitForAnimationToEnd
+- takeScreenshot: 07-bank
