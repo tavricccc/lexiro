@@ -1,4 +1,4 @@
-/** Types of the frozen legacy generation bundle, limited to what generation.ts uses. */
+/** Types of generation.js, limited to what generation.ts uses. */
 export interface LegacySense { id: string; pos: string; meaningZh: string; examples: string[]; supplementary: boolean; description?: string }
 export interface LegacyWord { wordKey: string; word: string; starred?: boolean; updatedAt: string; senses: LegacySense[] }
 export interface LegacySnapshot {
