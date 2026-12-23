@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useParams } from "react-router";
 import { Check, Trash } from "@phosphor-icons/react";
-import { itemOptions, type CustomItem, type CustomQuestion, type Question, type SetContent } from "@lexiro/contract";
+import { isComposed, itemOptions, type CustomItem, type ComposedQuestion, type Question, type SetContent } from "@lexiro/contract";
 import { toast } from "sonner";
 import { Chip, ConfirmDialog, EmptyState, HeaderButton, Panel, cn, type ActionStatus } from "design-kit";
 import { errorMessage } from "@/data/api";
@@ -39,14 +39,31 @@ function CustomAnswer({ item }: { item: CustomItem }) {
       return <ol className="grid gap-1.5">{item.pieces.map((piece, index) => <li className="flex gap-2 rounded-tile bg-surface-raised px-3 py-2" key={index}><span className="w-4 font-latin text-sm text-ink-muted">{index + 1}</span><span className="font-latin">{piece}</span></li>)}</ol>;
     case "match":
       return <ul className="grid gap-1.5">{item.pairs.map(([left, right], index) => <li className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 rounded-tile bg-surface-raised px-3 py-2" key={index}><span className="font-latin">{left}</span><span aria-hidden className="text-ink-faint">→</span><span className="font-latin">{right}</span></li>)}</ul>;
+    case "spot":
+      return (
+        <>
+          <p className="font-latin text-lg leading-relaxed" lang="en">{item.segments.map((segment, index) => <span className={cn(index === item.answer && "rounded-chip bg-danger/12 px-1 text-danger-ink")} key={index}>{segment} </span>)}</p>
+          {item.fix ? <Chip className="justify-self-start bg-positive/12 font-latin text-positive">{item.fix}</Chip> : null}
+        </>
+      );
+    case "sort":
+      return <dl className="grid gap-1.5">{item.groups.map((group, index) => <div className="grid gap-1 rounded-tile bg-surface-raised px-3 py-2" key={group}><dt className="text-sm font-semibold">{group}</dt><dd className="font-latin">{item.entries.filter((entry) => entry.group === index).map((entry) => entry.text).join("、")}</dd></div>)}</dl>;
+    case "write":
+      return (
+        <div className="grid gap-2">
+          {item.reference.map((text, index) => <p className="whitespace-pre-line rounded-tile bg-positive/12 px-3 py-2 font-latin leading-relaxed" key={index} lang="en">{text}</p>)}
+          {item.rubric?.length ? <ul className="grid list-disc gap-1 pl-5 text-[0.9375rem] text-ink-muted">{item.rubric.map((point) => <li key={point}>{point}</li>)}</ul> : null}
+        </div>
+      );
   }
 }
 
-function CustomPreview({ question, words }: { question: CustomQuestion; words: Map<string, string> }) {
+function CustomPreview({ question, words }: { question: ComposedQuestion; words: Map<string, string> }) {
   return (
     <>
-      {question.instructions || question.passage ? (
+      {question.title || question.instructions || question.passage ? (
         <Panel className="grid gap-2">
+          {question.title ? <h2 className="font-latin text-lg font-semibold" lang="en">{question.title}</h2> : null}
           {question.instructions ? <p className="text-[0.9375rem] text-ink-muted">{question.instructions}</p> : null}
           {question.passage ? <p className="whitespace-pre-line font-latin leading-[1.8]" lang="en">{question.passage}</p> : null}
         </Panel>
@@ -54,7 +71,7 @@ function CustomPreview({ question, words }: { question: CustomQuestion; words: M
       {question.items.map((item, index) => (
         <Panel className="grid gap-3" key={item.id}>
           {question.items.length > 1 ? <p className="text-sm font-semibold text-ink-muted">第 {index + 1} 題</p> : null}
-          <p className="font-latin font-medium" lang="en">{item.prompt}</p>
+          <p className="whitespace-pre-line font-latin font-medium">{item.prompt}</p>
           <CustomAnswer item={item} />
           <p className="text-[0.8125rem] text-ink-muted">練習字義：{words.get(item.senseId)}</p>
           {item.explanation ? <p className="text-[0.9375rem] leading-relaxed text-ink-muted">{item.explanation}</p> : null}
@@ -67,7 +84,7 @@ function CustomPreview({ question, words }: { question: CustomQuestion; words: M
 
 function Preview({ question, content }: { question: Question; content: SetContent }) {
   const words = new Map(content.words.flatMap((word) => word.senses.map((sense) => [sense.id, `${word.word} ${sense.pos} ${sense.meaning}`] as const)));
-  if (question.kind === "custom") return <CustomPreview question={question} words={words} />;
+  if (isComposed(question)) return <CustomPreview question={question} words={words} />;
   if (question.kind === "vocabulary")
     return (
       <Panel className="grid gap-3">
@@ -132,7 +149,7 @@ export default function QuestionPage() {
       ) : undefined}
       back={back}
       description={question ? `${DIFFICULTY[question.difficulty]}難度` : undefined}
-      title={question ? (question.kind === "custom" ? question.label : KIND_LABELS[question.kind]) : "題目"}
+      title={question ? ((isComposed(question) && question.label) || KIND_LABELS[question.kind]) : "題目"}
     >
       <Loaded query={content}>
         {(data) => question ? <div className="grid gap-4"><Preview content={data} question={question} /></div> : <EmptyState description="可能已經被刪除了。" title="找不到這一題" />}

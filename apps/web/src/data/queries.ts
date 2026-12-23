@@ -1,7 +1,7 @@
 import { useEffect, useMemo } from "react";
 import { QueryClient, dehydrate, hydrate, useQuery, type DehydratedState, type QueryKey } from "@tanstack/react-query";
 import { del, delMany, get, getMany, keys as storedKeys, setMany } from "idb-keyval";
-import { compareWords, type Learning, type LibraryIndex, type Prefs, type SetContent, type SetSummary, type Word } from "@lexiro/contract";
+import { compareWords, defaultPrefs, type Learning, type LibraryIndex, type Prefs, type SetContent, type SetSummary, type Word } from "@lexiro/contract";
 import { api, ApiError, setProgressListener, setRevisionListener } from "./api";
 import { currentAccount } from "./auth";
 
@@ -79,7 +79,9 @@ export const useSet = (id: string) => useQuery({ ...setQuery(id), enabled: Boole
  * revision watch follows, so they are never refetched just for being old.
  */
 export const useLearningRemote = () => useQuery({ queryKey: keys.learning, queryFn: () => api<Learning>("/learning"), staleTime: Infinity });
-export const usePrefs = () => useQuery({ queryKey: keys.prefs, queryFn: () => api<Prefs>("/prefs"), staleTime: Infinity });
+/** A cache from before a preference existed reads as that preference's default. */
+const withDefaults = (prefs: Partial<Prefs>): Prefs => ({ ...defaultPrefs(), ...prefs });
+export const usePrefs = () => useQuery({ queryKey: keys.prefs, queryFn: () => api<Prefs>("/prefs"), staleTime: Infinity, select: withDefaults });
 
 /** Fetches every set's content into the cache, for practice across sets. */
 export async function loadSets(ids: string[]): Promise<SetContent[]> {

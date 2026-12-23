@@ -3,7 +3,6 @@ import { useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, Sword } from "@phosphor-icons/react";
 import { toast } from "sonner";
-import type { PracticeTask } from "@lexiro/contract";
 import { AppLink, Button, Field, Input, ListGroup, ListRow, Panel, Reveal, Segmented, useLast, type ActionStatus } from "design-kit";
 import { api, errorMessage } from "@/data/api";
 import { useAuth } from "@/data/auth";
@@ -11,7 +10,7 @@ import { useLearning } from "@/data/learning";
 import { setQuery, useLibrary } from "@/data/queries";
 import { TASK_LABELS } from "@/domain/labels";
 import { availableTasks, buildRound } from "@/domain/practice";
-import { ROOM_CODE, roomQuestions } from "@/domain/room";
+import { ROOM_CODE, isRoomTask, roomQuestions, type RoomTask } from "@/domain/room";
 import { orderedSets } from "@/features/library/library-page";
 import { LabeledSelect } from "@/ui/labeled-select";
 import { BottomBar, Page } from "@/ui/page";
@@ -69,8 +68,8 @@ function HostForm({ name: defaultName }: { name: string }) {
   const [setId, setSetId] = useState("");
   const chosen = setId || sets[0]?.id || "";
   const content = useQuery({ ...setQuery(chosen), enabled: Boolean(chosen) });
-  const tasks = useMemo(() => (content.data ? availableTasks([content.data]).filter((task) => task !== "custom") : []), [content.data]);
-  const [task, setTask] = useState<Exclude<PracticeTask, "custom"> | "">("");
+  const tasks = useMemo(() => (content.data ? availableTasks([content.data]).filter(isRoomTask) : []), [content.data]);
+  const [task, setTask] = useState<RoomTask | "">("");
   const picked = task && tasks.includes(task) ? task : tasks[0];
   const [amount, setAmount] = useState<string>("10");
   const [seconds, setSeconds] = useState<Seconds>("auto");
@@ -100,7 +99,7 @@ function HostForm({ name: defaultName }: { name: string }) {
         {({ id }) => <Input id={id} maxLength={40} onChange={(event) => setName(event.target.value)} value={name} />}
       </Field>
       {sets.length ? <LabeledSelect label="單字集" onChange={setSetId} options={sets.map((entry) => ({ value: entry.id, label: entry.name }))} value={chosen} /> : null}
-      {tasks.length ? <LabeledSelect label="題型" onChange={(value) => setTask(value as Exclude<PracticeTask, "custom">)} options={tasks.map((value) => ({ value, label: TASK_LABELS[value] }))} value={picked ?? ""} /> : <p className="px-1 text-sm text-ink-faint">正在讀取單字集…</p>}
+      {tasks.length ? <LabeledSelect label="題型" onChange={(value) => setTask(value as RoomTask)} options={tasks.map((value) => ({ value, label: TASK_LABELS[value] }))} value={picked ?? ""} /> : <p className="px-1 text-sm text-ink-faint">正在讀取單字集…</p>}
       <section className="grid gap-2">
         <h3 className="px-1 text-sm font-medium text-ink-muted">題數</h3>
         <Segmented label="題數" onChange={setAmount} options={AMOUNTS.map((value) => ({ value, label: `${value} 題` }))} value={amount} />

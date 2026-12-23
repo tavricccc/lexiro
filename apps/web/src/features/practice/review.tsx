@@ -2,16 +2,16 @@ import { createContext, useContext, useMemo, useState } from "react";
 import type * as React from "react";
 import { useQueries } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Check, X } from "@phosphor-icons/react";
-import { descriptionPoints, normalizeExample, normalizeWord, type PracticeTask } from "@lexiro/contract";
+import { Check, Circle, X } from "@phosphor-icons/react";
+import { descriptionPoints, isComposed, normalizeExample, normalizeWord } from "@lexiro/contract";
 import { AnimatedNumber, Button, Segmented, cn } from "design-kit";
 import { errorMessage } from "@/data/api";
 import { starWords } from "@/data/library";
 import { setQuery } from "@/data/queries";
-import { isCustomStep, isRight, rightAnswerText, type Choice, type CustomStep } from "@/domain/custom";
+import { answeredText, isCustomStep, isRight, isWritten, rightAnswerText, type Choice, type CustomStep } from "@/domain/custom";
 import { TASK_LABELS } from "@/domain/labels";
 import { isMarked, promptWord, wordIndex, type SetWord } from "@/domain/marks";
-import type { PracticeItem, Step } from "@/domain/practice";
+import { isWordItem, type PracticeItem, type Step } from "@/domain/practice";
 import { StarMark } from "@/ui/star-button";
 
 /**
@@ -23,7 +23,7 @@ export const MarksContext = createContext<Marks>({ words: new Map(), marked: [] 
 
 export const isLatin = (text: string | undefined) => !!text && /[A-Za-z]/.test(text);
 export const latinProps = (text: string | undefined) => (isLatin(text) ? { className: "font-latin", lang: "en" } : {});
-export const kindLabel = (item: PracticeItem) => (item.kind === "custom" ? item.label : TASK_LABELS[item.kind as PracticeTask]);
+export const kindLabel = (item: PracticeItem) => ((isComposed(item) && item.label) || TASK_LABELS[item.kind]);
 
 /** The words of the round's sets by spelling, as the cache has them now. */
 export function useSetWords(setIds: string[]) {
@@ -70,13 +70,13 @@ function reasonsFor(step: Step | CustomStep, chosen: Choice | null | undefined):
 
 /** The explanation a step carries: the sense's notes and example for word tasks, the question's own otherwise. */
 function hasExplanation(item: PracticeItem, step: Step | CustomStep, chosen: Choice | null | undefined) {
-  if (item.kind === "meaning" || item.kind === "reverse") return !!item.sense.examples[0] || descriptionPoints(item.sense.description).length > 0;
+  if (isWordItem(item)) return !!item.sense.examples[0] || descriptionPoints(item.sense.description).length > 0;
   return !!step.explanation || reasonsFor(step, chosen).length > 0;
 }
 
 export function Explanation({ item, step, chosen, brief = false }: { item: PracticeItem; step: Step | CustomStep; chosen: Choice | null | undefined; brief?: boolean }) {
   const reasons = reasonsFor(step, chosen);
-  const word = item.kind === "meaning" || item.kind === "reverse";
+  const word = isWordItem(item);
   const notes = word ? descriptionPoints(item.sense.description) : [];
   const rawExample = word ? item.sense.examples[0] : undefined;
   const example = rawExample ? normalizeExample(rawExample) : undefined;
@@ -107,17 +107,15 @@ export function Explanation({ item, step, chosen, brief = false }: { item: Pract
   );
 }
 
-/** What the learner answered on a step, as text. */
-function answeredText(step: Step | CustomStep, choice: Choice | null | undefined): string {
-  if (choice === null || choice === undefined) return "沒作答";
-  if (typeof choice === "string") return choice;
-  const options = !isCustomStep(step) || step.mode === "single" || step.mode === "multiple" ? step.options : [];
-  return (Array.isArray(choice) ? choice : [choice]).map((index) => options[index]).join("、");
-}
-
 /** What a wrongly picked option really stands for, when the round knows it. */
 function pickedGloss(step: Step | CustomStep, choice: Choice | null | undefined): string | undefined {
   return typeof choice === "number" && !isCustomStep(step) ? step.glosses?.[choice] : undefined;
+}
+
+/** What an Agent said about a written answer. */
+export function AgentFeedback({ value }: { value: Choice | null | undefined }) {
+  if (!isWritten(value) || !value.feedback) return null;
+  return <p className="whitespace-pre-line rounded-[1rem] bg-accent-soft px-3.5 py-3 text-[0.9375rem] leading-relaxed">{value.feedback}</p>;
 }
 
 /** `m:ss`, or `h:mm:ss` from an hour, between two moments. */
@@ -127,12 +125,14 @@ export function duration(from: string, to: string | number) {
 }
 
 /** A finished round's score on the dark card, with its counts and the actions that follow. */
-export function ScoreCard({ label, total, correct, marked, time, children }: {
+export function ScoreCard({ label, total, correct, marked, time, points, children }: {
   label: React.ReactNode;
   total: number;
   correct: number;
   marked: number;
   time: string;
+  /** An exam's points, shown in place of the share answered right. */
+  points?: { earned: number; points: number };
   children?: React.ReactNode;
 }) {
   const score = total ? Math.round((correct / total) * 100) : 0;
@@ -140,7 +140,7 @@ export function ScoreCard({ label, total, correct, marked, time, children }: {
     <section className="grid gap-4 rounded-[2rem] bg-ink p-5 text-canvas">
       <div>
         <p className="text-sm text-canvas/65">{label}</p>
-        <p className="mt-1 font-latin text-[4.25rem] font-bold leading-none tracking-[-0.04em]"><AnimatedNumber value={score} /><span className="text-3xl text-canvas/55">%</span></p>
+        <p className="mt-1 font-latin text-[4.25rem] font-bold leading-none tracking-[-0.04em]">{points ? <>{points.earned}<span className="text-3xl text-canvas/55"> / {points.points}</span></> : <><AnimatedNumber value={score} /><span className="text-3xl text-canvas/55">%</span></>}</p>
       </div>
       <dl className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-canvas/70">
         {[["答對", String(correct)], ["答錯", String(total - correct)], ["標星", String(marked)], ["用時", time]].map(([name, value]) => (
@@ -157,11 +157,12 @@ type ReviewFilter = "missed" | "starred" | "all";
 /**
  * Going back over a round: what was missed, what was starred, or every step.
  * `partial` says the round kept only some of its cards (see `fitRecord`), so
- * "every step" would not be every step.
+ * "every step" would not be every step. Without `written`, answers scored
+ * elsewhere on the page are left out.
  */
-export function RoundReview({ items, choices, marked, partial = false }: { items: PracticeItem[]; choices: (Choice | null)[][]; marked: string[]; partial?: boolean }) {
+export function RoundReview({ items, choices, marked, partial = false, written = true }: { items: PracticeItem[]; choices: (Choice | null)[][]; marked: string[]; partial?: boolean; written?: boolean }) {
   const { words } = useContext(MarksContext);
-  const steps = useMemo(() => items.flatMap((item, index) => (item.steps as (Step | CustomStep)[]).map((step, at) => ({ item, step, key: `${index}-${at}`, at, choice: choices[index]?.[at] }))), [items, choices]);
+  const steps = useMemo(() => items.flatMap((item, index) => (item.steps as (Step | CustomStep)[]).map((step, at) => ({ item, step, key: `${index}-${at}`, at, choice: choices[index]?.[at] }))).filter((entry) => written || !isWritten(entry.choice)), [items, choices, written]);
   const missed = useMemo(() => steps.filter((entry) => !isRight(entry.step, entry.choice)), [steps]);
   const [filter, setFilter] = useState<ReviewFilter>(missed.length ? "missed" : marked.length ? "starred" : "all");
   const [switched, setSwitched] = useState(false);
@@ -193,27 +194,29 @@ export function RoundReview({ items, choices, marked, partial = false }: { items
         </ul>
       ) : (
         <ol className={cn("grid gap-2", switched && "content-in")} key={current}>
-          {shown.map(({ item, step, key, at, choice }) => <ReviewItem at={at} choice={choice} item={item} key={key} step={step} />)}
+          {shown.map(({ item, step, key, choice }) => <ReviewItem choice={choice} item={item} key={key} step={step} />)}
         </ol>
       )}
     </>
   );
 }
 
-function ReviewItem({ item, step, at, choice }: { item: PracticeItem; step: Step | CustomStep; at: number; choice: Choice | null | undefined }) {
+function ReviewItem({ item, step, choice }: { item: PracticeItem; step: Step | CustomStep; choice: Choice | null | undefined }) {
   const right = isRight(step, choice);
   const answer = rightAnswerText(step);
   const word = promptWord(item, step);
-  const wordTask = item.kind === "meaning" || item.kind === "reverse";
-  const title = wordTask ? item.word : step.prompt || `${kindLabel(item)} 第 ${at + 1} 格`;
+  const wordTask = isWordItem(item);
+  const title = wordTask ? item.word : step.prompt || ("blank" in step && step.blank ? `${kindLabel(item)} 第 ${step.blank} 格` : kindLabel(item));
   const answered = answeredText(step, choice);
   const picked = pickedGloss(step, choice);
   const explained = hasExplanation(item, step, choice);
   const [open, setOpen] = useState(!right);
+  const written = isWritten(choice);
+  const waiting = written && choice.score === null;
   return (
     <li className="grid gap-1.5 rounded-[1.5rem] bg-surface px-4 py-3.5">
       <div className="flex items-start gap-2.5">
-        <span aria-label={right ? "答對" : "答錯"} className={cn("mt-1 grid size-5 shrink-0 place-items-center text-base", right ? "text-positive-ink" : "text-danger-ink")} role="img">{right ? <Check weight="bold" /> : <X weight="bold" />}</span>
+        <span aria-label={waiting ? "還沒評分" : right ? "答對" : "答錯"} className={cn("mt-1 grid size-5 shrink-0 place-items-center text-base", waiting ? "text-ink-faint" : right ? "text-positive-ink" : "text-danger-ink")} role="img">{waiting ? <Circle weight="bold" /> : right ? <Check weight="bold" /> : <X weight="bold" />}</span>
         <button aria-expanded={explained ? open : undefined} className="min-w-0 flex-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] disabled:cursor-default" disabled={!explained} onClick={() => setOpen((value) => !value)} type="button">
           <span className={cn("leading-relaxed", wordTask ? "font-latin text-lg font-semibold tracking-[-0.01em]" : "text-[0.9375rem]", !wordTask && isLatin(title) && "font-latin")} lang={isLatin(title) ? "en" : undefined}>{title.replace("_____", "＿＿")}</span>
           {wordTask ? <span className="ml-1.5 font-latin text-sm text-ink-muted">{item.sense.pos}</span> : null}
@@ -222,9 +225,9 @@ function ReviewItem({ item, step, at, choice }: { item: PracticeItem; step: Step
       </div>
       <div className="grid gap-1 pl-7.5">
         <p className="text-[0.9375rem]">
-          {wordTask ? <span className="font-medium">{item.sense.meaning}</span> : <span className={cn("font-semibold text-positive-ink", isLatin(answer) && "font-latin")}>{answer}</span>}
+          {wordTask ? <span className="font-medium">{item.sense.meaning}</span> : <span className={cn("font-semibold text-positive-ink", "whitespace-pre-line", isLatin(answer) && "font-latin")}>{answer}</span>}
         </p>
-        {right ? null : (
+        {written ? <><p className="whitespace-pre-line font-latin text-[0.9375rem] text-ink-muted" lang="en">{answered}</p><AgentFeedback value={choice} /></> : right ? null : (
           <p className="text-[0.8125rem] text-danger-ink">
             你的答案：<span className={cn(isLatin(answered) && "font-latin")}>{answered}</span>
             {picked ? <span className="text-ink-muted"> — 那是 <span className={cn(isLatin(picked) && "font-latin")}>{picked}</span></span> : null}

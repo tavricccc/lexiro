@@ -17,9 +17,12 @@ describe("自由題型 check", () => {
         { mode: "input", prompt: "c", senseId: "s1", accepted: ["colour", "color"] },
         { mode: "order", prompt: "d", senseId: "s1", pieces: ["I", "ran", "home"] },
         { mode: "match", prompt: "e", senseId: "s1", pairs: [["big", "大"], ["small", "小"]] },
+        { mode: "spot", prompt: "f", senseId: "s1", segments: ["She", "go", "home."], answer: 1, fix: "goes" },
+        { mode: "sort", prompt: "g", senseId: "s1", groups: ["good", "bad"], entries: [{ text: "kind", group: 0 }, { text: "rude", group: 1 }] },
+        { mode: "write", prompt: "h", senseId: "s1", reference: ["Hi."] },
       ],
     }, senses);
-    expect(check.ok && check.question.kind === "custom" ? check.question.items.map((item) => item.mode) : []).toEqual(["single", "multiple", "input", "order", "match"]);
+    expect(check.ok && check.question.kind === "custom" ? check.question.items.map((item) => item.mode) : []).toEqual(["single", "multiple", "input", "order", "match", "spot", "sort", "write"]);
   });
 
   it("rejects a single answer outside the options", () => {
@@ -47,6 +50,40 @@ describe("自由題型 check", () => {
   });
 
   it("rejects a question without its label", () => {
-    expect(errorCodes({ kind: "custom", difficulty: 2, items: [{ mode: "input", prompt: "c", senseId: "s1", accepted: ["x"] }] })).toEqual(["invalid_structure"]);
+    expect(errorCodes({ kind: "custom", difficulty: 2, items: [{ mode: "input", prompt: "c", senseId: "s1", accepted: ["x"] }] })).toEqual(["missing_label"]);
+  });
+
+  it("rejects an entry sorted into a group that is not there", () => {
+    expect(errorCodes(custom({ mode: "sort", groups: ["good", "bad"], entries: [{ text: "kind", group: 0 }, { text: "rude", group: 2 }] }))).toEqual(["group_range"]);
+  });
+
+  it("rejects a wrong segment that is not there", () => {
+    expect(errorCodes(custom({ mode: "spot", segments: ["She go", "home."], answer: 2 }))).toEqual(["answer_range"]);
+  });
+});
+
+describe("the 學測 kinds built from items", () => {
+  const input = { mode: "input", prompt: "c", senseId: "s1", accepted: ["x"] };
+  const write = { mode: "write", prompt: "c", senseId: "s1", reference: ["x"] };
+  const multiple = { mode: "multiple", prompt: "c", senseId: "s1", options: ["x", "y"], answers: [0] };
+
+  it("accepts a mixed question answered in two ways", () => {
+    expect(errorCodes({ kind: "mixed", difficulty: 2, passage: "text", items: [input, multiple] })).toEqual([]);
+  });
+
+  it("rejects a mixed question answered in one way", () => {
+    expect(errorCodes({ kind: "mixed", difficulty: 2, passage: "text", items: [input, input] })).toEqual(["item_modes"]);
+  });
+
+  it("rejects a mixed question without its passage", () => {
+    expect(errorCodes({ kind: "mixed", difficulty: 2, items: [input, multiple] })).toEqual(["missing_passage"]);
+  });
+
+  it("rejects a translation answered any other way than by writing", () => {
+    expect(errorCodes({ kind: "translation", difficulty: 2, items: [write, input] })).toEqual(["item_modes"]);
+  });
+
+  it("rejects two topics in one writing question", () => {
+    expect(errorCodes({ kind: "writing", difficulty: 2, items: [write, write] })).toEqual(["item_count"]);
   });
 });

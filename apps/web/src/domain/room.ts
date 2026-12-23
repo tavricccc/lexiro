@@ -1,8 +1,16 @@
+import type { PracticeTask } from "@lexiro/contract";
 import type { PracticeItem, Step } from "./practice";
+
+/** What a room can race on: tasks answered with one option of a list everyone sees. */
+export const ROOM_TASKS = ["meaning", "reverse", "vocabulary", "cloze", "wordBank", "discourse", "reading"] as const satisfies readonly PracticeTask[];
+export type RoomTask = (typeof ROOM_TASKS)[number];
+export const isRoomTask = (task: PracticeTask): task is RoomTask => (ROOM_TASKS as readonly string[]).includes(task);
+type RoomItem = Extract<PracticeItem, { kind: RoomTask }>;
+const isRoomItem = (item: PracticeItem): item is RoomItem => isRoomTask(item.kind);
 
 /** What every player sees of a question; the answer stays with the host's room. */
 export interface LiveQuestion {
-  type: "meaning" | "reverse" | "vocabulary" | "cloze" | "wordBank" | "discourse" | "reading";
+  type: RoomTask;
   prompt: string;
   options: string[];
   blank?: number;
@@ -20,8 +28,7 @@ export const MAX_ROOM_QUESTIONS = 50;
 
 /** A practice round flattened into one room question per step. */
 export function roomQuestions(items: PracticeItem[]): RoomQuestion[] {
-  // 自由題型 stays out of rooms: its answers are not all one option to race for.
-  return items.flatMap((item) => item.kind === "custom" ? [] :
+  return items.filter(isRoomItem).flatMap((item) =>
     (item.steps as Step[]).map((step): RoomQuestion => {
       const base = { answerIndex: step.answer, ...(step.explanation ? { explanation: step.explanation.slice(0, 4000) } : {}) };
       if (item.kind === "meaning") return { ...base, display: { type: "meaning", prompt: item.word, options: step.options } };

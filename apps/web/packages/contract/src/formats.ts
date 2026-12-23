@@ -1,5 +1,5 @@
 /**
- * The five 學測 selection formats Lexiro stores and practises.
+ * The five 學測 selection formats, written by an Agent as prose and cut into blanks by the Worker.
  *
  *  - vocabulary 詞彙題：一句一格 `_____`，四選一。
  *  - cloze      綜合測驗：一篇短文數格 `__1__`，每格自己四個選項。
@@ -12,14 +12,50 @@ export type QuestionKind = (typeof QUESTION_KINDS)[number];
 export type PassageKind = Exclude<QuestionKind, "vocabulary">;
 
 /**
- * 自由題型：Agent 自訂玩法（label），每個小題各選一種作答方式，全部可在本機判分。
- * 不屬於學測五種題型，也不走出題規格與長度範圍；對戰不收。
+ * Kinds built from items that each choose how they are answered:
+ *
+ *  - mixed       混合題：一篇文章，底下的小題用兩種以上的作答方式（填充、多選、簡答…）。
+ *  - translation 中譯英：看中文寫英文句子，對照參考譯文自己評分。
+ *  - writing     英文作文：依提示寫一篇短文，對照評分重點自己評分。
+ *  - custom      自由題型：Agent 自訂玩法（label），不屬於學測題型。
+ *
+ * 除了 `write` 都能在本機判分；都不走出題規格與長度範圍，對戰不收。
  */
+export const COMPOSED_KINDS = ["mixed", "translation", "writing", "custom"] as const;
+export type ComposedKind = (typeof COMPOSED_KINDS)[number];
 export const CUSTOM_KIND = "custom";
-export const CUSTOM_MODES = ["single", "multiple", "input", "order", "match"] as const;
+export const CUSTOM_MODES = ["single", "multiple", "input", "order", "match", "spot", "sort", "write"] as const;
 export type CustomMode = (typeof CUSTOM_MODES)[number];
 /** Every kind a stored question can have. */
-export type StoredKind = QuestionKind | typeof CUSTOM_KIND;
+export const STORED_KINDS = [...QUESTION_KINDS, ...COMPOSED_KINDS] as const;
+export type StoredKind = (typeof STORED_KINDS)[number];
+export const isComposedKind = (kind: string): kind is ComposedKind => (COMPOSED_KINDS as readonly string[]).includes(kind);
+/** Narrows a question, or a card made from one, to the kinds built from items. */
+export const isComposed = <Q extends { kind: string }>(question: Q): question is Extract<Q, { kind: ComposedKind }> => isComposedKind(question.kind);
+
+/** The 學測 paper since 115: questions of each kind in paper order (a passage is one). It takes 100 minutes for 100 points. */
+export const EXAM_PAPER = [
+  { kind: "vocabulary", count: 10 },
+  { kind: "cloze", count: 2 },
+  { kind: "wordBank", count: 1 },
+  { kind: "discourse", count: 1 },
+  { kind: "reading", count: 3 },
+  { kind: "mixed", count: 1 },
+  { kind: "translation", count: 1 },
+  { kind: "writing", count: 1 },
+] as const satisfies readonly { kind: StoredKind; count: number }[];
+
+/** Points one answer is worth on the 學測 paper. */
+export function answerPoints(kind: string, mode?: CustomMode): number {
+  switch (kind) {
+    case "discourse": case "reading": return 2;
+    case "mixed": return mode === "multiple" ? 4 : 2;
+    case "translation": return 4;
+    case "writing": return 20;
+    default: return 1;
+  }
+}
+
 export type Difficulty = 1 | 2 | 3;
 
 export interface PassageSpec {

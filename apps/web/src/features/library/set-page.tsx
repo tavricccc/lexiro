@@ -17,7 +17,7 @@ import {
   X,
 } from "@phosphor-icons/react";
 import { toast } from "sonner";
-import { descriptionPoints, RELATION_KINDS, type Question, type SetContent, type Word } from "@lexiro/contract";
+import { descriptionPoints, isComposed, RELATION_KINDS, type Question, type SetContent, type Word } from "@lexiro/contract";
 import { AnimatePresence, motion } from "motion/react";
 import { AnimatedNumber, AppLink, Button, Chip, ConfirmDialog, EmptyState, HeaderButton, Input, ListGroup, ListRow, Menu, Pane, Segmented, cn, timing, useStepDirection } from "design-kit";
 import { errorMessage } from "@/data/api";
@@ -410,7 +410,7 @@ function WordText({ word, showMeanings }: { word: Word; showMeanings: boolean })
 }
 
 function questionPreview(question: Question): string {
-  if (question.kind === "custom") return `${question.label}：${question.items[0].prompt}`.slice(0, 90);
+  if (isComposed(question)) return [question.label ?? question.title, question.items[0].prompt].filter(Boolean).join("：").slice(0, 90);
   if ("items" in question) return question.title || question.passage.replace(/__(\d+)__/g, "（$1）").slice(0, 90);
   return question.prompt;
 }

@@ -24,10 +24,18 @@ export default function PreferencesPage() {
                 trailing={<Segmented disabled={!online} label="主題" onChange={(theme) => void save({ theme })} options={[{ label: "系統", value: "system" }, { label: "淺色", value: "light" }, { label: "深色", value: "dark" }]} value={value.theme} />}
               />
             </ListGroup>
-            <ListGroup footer="從練習頁開始時預設的題數，開始前仍可調整。" title="練習">
+            <ListGroup title="練習">
               <ListRow
                 label="每輪題數"
                 trailing={<Segmented disabled={!online} label="每輪題數" onChange={(size) => void save({ practiceSize: Number(size) })} options={SIZES.map((size) => ({ label: size, value: size }))} value={SIZES.find((size) => Number(size) === value.practiceSize) ?? "20"} />}
+              />
+              <ListRow
+                label="整篇文章的題目"
+                trailing={<Segmented disabled={!online} label="整篇文章的題目什麼時候對答案" onChange={(passageCheck) => void save({ passageCheck })} options={[{ label: "寫完再對", value: "whole" }, { label: "一格一對", value: "each" }]} value={value.passageCheck} />}
+              />
+              <ListRow
+                label="答對自動跳下一題"
+                trailing={<Switch aria-label="答對自動跳下一題" checked={value.autoNext} disabled={!online} onCheckedChange={(autoNext) => void save({ autoNext })} />}
               />
             </ListGroup>
             <ListGroup title="單字集">

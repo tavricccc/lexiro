@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { emptyLearning, type CustomQuestion, type SetContent } from "@lexiro/contract";
+import { emptyLearning, type ComposedQuestion, type SetContent } from "@lexiro/contract";
 import { customStep, isRight, normalizeTyped, rightAnswerText, type CustomStep } from "@/domain/custom";
 import { availableTasks, buildRound, type PracticeItem } from "@/domain/practice";
 import { roomQuestions } from "@/domain/room";
@@ -9,8 +9,8 @@ let seed = 7;
 const random = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 const base = { prompt: "p", senseId: "s1", explanation: undefined, id: "i" };
 
-const question: CustomQuestion = {
-  id: "q1", setId: "set", kind: "custom", difficulty: 2, label: "語序重組", instructions: undefined, passage: undefined, explanation: undefined, createdAt: "", updatedAt: "",
+const question: ComposedQuestion = {
+  id: "q1", setId: "set", kind: "custom", difficulty: 2, label: "語序重組", title: undefined, instructions: undefined, passage: undefined, explanation: undefined, createdAt: "", updatedAt: "",
   items: [{ ...base, mode: "order", pieces: ["She", "has", "already", "left"] }],
 };
 const content: SetContent = {

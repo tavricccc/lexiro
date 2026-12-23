@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { emptyLearning, type SetContent, type Word } from "@lexiro/contract";
 import { availableTasks, buildRound, passageParts, roundCapacity, type PracticeItem, type Step } from "@/domain/practice";
+import type { CustomStep } from "@/domain/custom";
 
 const first = (item: PracticeItem) => item.steps[0] as Step;
 
@@ -80,7 +81,39 @@ describe("practice rounds", () => {
   });
 
   it("offers question kinds only when the sets have such questions", () => {
-    expect(availableTasks([five])).toEqual(["meaning", "reverse"]);
+    expect(availableTasks([five])).toEqual(["meaning", "reverse", "listening", "spelling", "match"]);
+  });
+
+  it("offers sentences to fill only when an example uses a word as it is spelled", () => {
+    const withExample = (en: string) => content([word("w1", "run", [["v.", "跑"]]), word("w2", "swim", [["v.", "游泳"]])].map((entry, index) => (index ? entry : { ...entry, senses: [{ ...entry.senses[0], examples: [{ en }] }] })));
+    expect([availableTasks([withExample("I run daily.")]).includes("context"), availableTasks([withExample("She was running.")]).includes("context")]).toEqual([true, false]);
+  });
+
+  it("cuts the word out of its example and says what the sentence means", () => {
+    const set = content([word("w1", "run", [["v.", "跑"]]), word("w2", "swim", [["v.", "游泳"]])].map((entry) => ({ ...entry, senses: [{ ...entry.senses[0], examples: [{ en: `I ${entry.word} daily.`, zh: "每天" }] }] })));
+    const [card] = round({ contents: [set], tasks: ["context"], amount: 1 });
+    expect([first(card).prompt, first(card).hint, first(card).options.length]).toEqual(["I _____ daily.", "每天", 2]);
+  });
+
+  it("asks to spell the word from its meaning", () => {
+    const [card] = round({ tasks: ["spelling"], amount: 1 });
+    expect(card.kind === "spelling" && card.steps[0].mode === "input" && card.steps[0].accepted).toEqual([card.kind === "spelling" && card.word]);
+  });
+
+  it("pairs several words on one match card without repeating a word or a sense", () => {
+    const cards = round({ tasks: ["match"] });
+    const step = cards[0].steps[0] as Extract<CustomStep, { mode: "match" }>;
+    expect([cards.length, new Set(step.left).size, step.left.length]).toEqual([1, 5, 5]);
+  });
+
+  it("asks every sense once when match is mixed with another word task", () => {
+    const cards = round({ tasks: ["match", "meaning"] });
+    const senses = cards.flatMap((card) => (card.kind === "match" ? (card.steps[0] as Extract<CustomStep, { mode: "match" }>).senses!.map((sense) => sense.senseId) : [first(card).senseId]));
+    expect([...senses].sort()).toEqual(["w1-0", "w1-1", "w2-0", "w3-0", "w4-0", "w5-0"]);
+  });
+
+  it("counts match cards, not words, as what a round can hold", () => {
+    expect(roundCapacity({ contents: [five], tasks: ["match"], focus: "all", learning: emptyLearning() })).toBe(1);
   });
 
   it("turns a shared-bank passage into one card with a step per blank", () => {
