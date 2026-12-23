@@ -142,7 +142,7 @@ export function ScoreCard({ label, total, correct, waiting, marked, time, points
     <section className="grid gap-4 rounded-[2rem] bg-ink p-5 text-canvas">
       <div>
         <p className="text-sm text-canvas/65">{label}</p>
-        <p className="mt-1 font-latin text-[4.25rem] font-bold leading-none tracking-[-0.04em]">{points ? <>{points.earned}<span className="text-3xl text-canvas/55"> / {points.points}</span></> : <><AnimatedNumber value={score} /><span className="text-3xl text-canvas/55">%</span></>}</p>
+        <p className="mt-1 font-latin text-[4.25rem] font-bold leading-none tracking-[-0.04em]">{points ? <>{points.earned}<span className="text-3xl tracking-normal text-canvas/55"> / {points.points}</span></> : <><AnimatedNumber value={score} /><span className="text-3xl text-canvas/55">%</span></>}</p>
       </div>
       <dl className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-canvas/70">
         {[["答對", String(correct)], ["答錯", String(total - correct - waiting)], ["標星", String(marked)], ["用時", time]].map(([name, value]) => (
