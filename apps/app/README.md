@@ -1,6 +1,6 @@
 # Lexiro App
 
-Native iOS client for [Lexiro](https://lexiro.vercel.app), built with Expo SDK 57,
+Native iOS client for [Lexiro](https://lexiro.vercel.app), built with Expo SDK 58,
 Expo Router native tabs and `@expo/ui` SwiftUI views. It shares the web app's
 library, sync, question and practice code and reads and writes the same cloud
 library through the Lexiro Agent Worker.
