@@ -35,6 +35,7 @@ import { useOnline } from "@/data/network";
 import { usePrefs, useSet } from "@/data/queries";
 import { haptics } from "@/lib/haptics";
 import { colors, space, type } from "@/lib/theme";
+import { searchWords } from "@/lib/word-list";
 import { syncStorage } from "@/platform/install";
 import { toast } from "@/platform/toast";
 
@@ -335,18 +336,7 @@ function WordList({
     syncStorage.setItem(STARRED_FIRST_KEY, next ? "1" : "0");
   };
 
-  const words = useMemo(() => {
-    const needle = query.trim().toLocaleLowerCase();
-    return content.words.filter(
-      (word) =>
-        !needle ||
-        word.word.toLocaleLowerCase().includes(needle) ||
-        word.senses.some((sense) => sense.meaning.includes(needle)) ||
-        (word.relations ?? []).some(
-          (rel) => rel.word.toLocaleLowerCase().includes(needle) || rel.meaning.includes(needle),
-        ),
-    );
-  }, [content.words, query]);
+  const words = useMemo(() => searchWords(content.words, query), [content.words, query]);
 
   const starredCount = useMemo(
     () => content.words.filter((word) => word.starred).length,
@@ -365,7 +355,7 @@ function WordList({
       if (!picking) {
         router.push({
           pathname: "/sets/[setId]/words/[wordId]",
-          params: { setId, wordId: word.id },
+          params: { setId, wordId: word.id, query, order: lifted ? "top" : undefined },
         });
         return;
       }
@@ -376,7 +366,7 @@ function WordList({
         return next;
       });
     },
-    [picking, setId, onSelected],
+    [picking, setId, query, lifted, onSelected],
   );
 
   const toggleStar = useCallback(

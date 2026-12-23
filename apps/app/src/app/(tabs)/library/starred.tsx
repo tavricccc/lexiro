@@ -122,7 +122,7 @@ function StarredWordRow({ setId, word }: { setId: string; word: Word }) {
           haptics.select();
           router.push({
             pathname: "/sets/[setId]/words/[wordId]",
-            params: { setId, wordId: word.id },
+            params: { setId, wordId: word.id, order: "starred" },
           });
         }}
         style={styles.rowMain}

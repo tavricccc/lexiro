@@ -189,10 +189,13 @@ function AppShell({
         <Stack.Screen
           name="sets/[setId]/words/[wordId]/index"
           options={{
-            ...modalHeaderOptions,
-            presentation: "formSheet",
-            sheetAllowedDetents: [0.72, 0.96],
-            sheetGrabberVisible: true,
+            headerShown: true,
+            title: "",
+            headerBackButtonDisplayMode: "minimal",
+            headerShadowVisible: false,
+            headerTintColor: dark ? plain.ink.dark : plain.ink.light,
+            headerTransparent: true,
+            contentStyle: { backgroundColor: canvas },
           }}
         />
         <Stack.Screen
