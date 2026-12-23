@@ -189,6 +189,8 @@ function AppShell({
         <Stack.Screen
           name="sets/[setId]/words/[wordId]/index"
           options={{
+            // A swipe turns the word; only one from the edge goes back.
+            fullScreenGestureEnabled: false,
             headerShown: true,
             title: "",
             headerBackButtonDisplayMode: "minimal",

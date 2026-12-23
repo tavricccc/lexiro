@@ -1,15 +1,15 @@
 import { router, Stack, useLocalSearchParams } from "expo-router";
-import { useMemo, useState, type ReactNode } from "react";
-import { Alert, StyleSheet, Text, View } from "react-native";
-import Animated from "react-native-reanimated";
+import { useHeaderHeight } from "expo-router/react-navigation";
+import { memo, useMemo, useRef, useState, type ReactNode } from "react";
+import { Alert, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { IconButton } from "@/components/ui/button";
 import { DescriptionPoints } from "@/components/ui/description-points";
 import { CONTENT_MAX_WIDTH, EmptyState, Loaded, Screen } from "@/components/ui/layout";
-import { slideBack, slideNext } from "@/components/ui/motion";
 import { barButton, barMenu } from "@/components/ui/sheet-header";
 import { SpeakButton } from "@/components/ui/speak-button";
+import { SwipePages } from "@/components/ui/swipe-pages";
 import { usePageReady } from "@/components/ui/use-page-ready";
 import {
   normalizeExample,
@@ -31,6 +31,8 @@ import { searchWords, splitAtWord, starredOnTop } from "@/lib/word-list";
 import { toast } from "@/platform/toast";
 
 const TURN = 56;
+/** The space the buttons take at the end of a page. */
+const FOOT = 96;
 
 /** A word a page, turned in the order of the list it was opened from. */
 export default function WordPagesScreen() {
@@ -63,10 +65,13 @@ function Pages({ content }: { content: SetContent }) {
     const all = listed.some((word) => word.id === wordId) ? listed : content.words;
     return all.map((word) => word.id);
   });
-  const [{ index, step }, setPage] = useState(() => ({
-    index: Math.max(0, ids.indexOf(wordId)),
-    step: 1,
-  }));
+  const [index, setIndex] = useState(() => Math.max(0, ids.indexOf(wordId)));
+  const header = useHeaderHeight();
+  const { height } = useWindowDimensions();
+  /** How far the page is scrolled down. */
+  const scrolled = useRef(0);
+  /** Where the pages beside this one start, and the one just left, so both stand still while the scroll view goes to its top. */
+  const [beside, setBeside] = useState({ top: 0, left: -1, leftTop: 0 });
 
   const words = useMemo(() => {
     const byId = new Map(content.words.map((word) => [word.id, word]));
@@ -75,7 +80,12 @@ function Pages({ content }: { content: SetContent }) {
   const at = Math.min(index, words.length - 1);
   const word = words.at(at);
 
-  const turn = (by: 1 | -1) => setPage({ index: at + by, step: by });
+  const turnTo = (to: number) => {
+    haptics.select();
+    setBeside({ top: 0, left: at, leftTop: -scrolled.current });
+    scrolled.current = 0;
+    setIndex(to);
+  };
 
   if (!word || !ids.includes(wordId)) {
     return (
@@ -156,10 +166,24 @@ function Pages({ content }: { content: SetContent }) {
           ],
         }}
       />
-      <Screen subject={word.id} contentContainerStyle={styles.content}>
-        <Animated.View key={word.id} entering={step > 0 ? slideNext : slideBack}>
-          <WordPage word={word} />
-        </Animated.View>
+      <Screen
+        subject={word.id}
+        contentContainerStyle={styles.content}
+        onScroll={({ nativeEvent }) => {
+          scrolled.current = Math.max(0, nativeEvent.contentOffset.y + header);
+        }}
+      >
+        <SwipePages
+          at={at}
+          count={words.length}
+          minHeight={height - header - insets.bottom - FOOT - space.gutter}
+          onGrab={() => setBeside({ top: scrolled.current, left: -1, leftTop: 0 })}
+          onTurn={turnTo}
+          topOf={(page) => (page === beside.left ? beside.leftTop : beside.top)}
+          keyOf={(page) => words[page].id}
+        >
+          {(page) => <WordPage word={words[page]} />}
+        </SwipePages>
       </Screen>
       {ready && words.length > 1 ? (
         <View
@@ -171,14 +195,16 @@ function Pages({ content }: { content: SetContent }) {
             icon="chevron.left"
             label="上一個單字"
             disabled={at === 0}
-            onPress={() => turn(-1)}
+            haptic={false}
+            onPress={() => turnTo(at - 1)}
           />
           <IconButton
             size={TURN}
             icon="chevron.right"
             label="下一個單字"
             disabled={at === words.length - 1}
-            onPress={() => turn(1)}
+            haptic={false}
+            onPress={() => turnTo(at + 1)}
           />
         </View>
       ) : null}
@@ -186,7 +212,7 @@ function Pages({ content }: { content: SetContent }) {
   );
 }
 
-function WordPage({ word }: { word: Word }) {
+const WordPage = memo(function WordPage({ word }: { word: Word }) {
   const { learning } = useLearning();
   const relations = RELATION_KINDS.map((kind) => ({
     kind,
@@ -237,7 +263,7 @@ function WordPage({ word }: { word: Word }) {
       ))}
     </View>
   );
-}
+});
 
 function RelationBlock({ relation, progress }: { relation: Relation; progress: string }) {
   return (
@@ -301,7 +327,7 @@ function Spoken({ text, children }: { text: string; children: ReactNode }) {
 
 const styles = StyleSheet.create({
   // Clears the buttons, and stays under what `Screen` takes for a footer, so its arrow sits between them.
-  content: { paddingBottom: 96 },
+  content: { paddingBottom: FOOT },
   turns: {
     position: "absolute",
     left: 24,
