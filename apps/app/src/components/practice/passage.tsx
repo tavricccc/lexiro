@@ -1,5 +1,5 @@
 import { memo, useMemo } from "react";
-import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { StyleSheet, Text, useWindowDimensions, View, type ViewInstance } from "react-native";
 
 import { PressableScale } from "@/components/ui/pressable-scale";
 import { Tone } from "@/components/ui/tone";
@@ -73,7 +73,7 @@ export const Passage = memo(function Passage({
   frozen: boolean;
   onPick: (at: number) => void;
   /** Each blank's view, for bringing it on screen. */
-  onView: (at: number, view: View | null) => void;
+  onView: (at: number, view: ViewInstance | null) => void;
 }) {
   const { fontScale } = useWindowDimensions();
   const paragraphs = useMemo(() => paragraphsOf(text), [text]);
@@ -137,7 +137,7 @@ function Blank({
   number: number;
   frozen: boolean;
   onPick: (at: number) => void;
-  onView: (at: number, view: View | null) => void;
+  onView: (at: number, view: ViewInstance | null) => void;
 }) {
   const { at, value, revealed, right, active } = state;
   const step = state.step as Step;

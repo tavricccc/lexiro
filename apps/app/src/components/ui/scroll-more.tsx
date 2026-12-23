@@ -21,7 +21,7 @@ import {
   type LayoutChangeEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
-  type ScrollView,
+  type ScrollViewInstance,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -51,7 +51,7 @@ export function useScrollMore({
   const insets = useSafeAreaInsets();
   const start = underHeader ? -header : 0;
   const end = underHeader ? insets.bottom : 0;
-  const view = useRef<Pick<ScrollView, "scrollTo"> | null>(null);
+  const view = useRef<Pick<ScrollViewInstance, "scrollTo"> | null>(null);
   const metrics = useRef({ offset: null as number | null, height: 0, content: 0 });
   const [more, setMore] = useState(false);
   const [height, setHeight] = useState(0);
@@ -61,7 +61,7 @@ export function useScrollMore({
     setMore(height > 0 && content + end - height - (offset ?? start) - blank > SLACK);
   }, [start, end, blank]);
 
-  const ref = useCallback((node: Pick<ScrollView, "scrollTo"> | null) => {
+  const ref = useCallback((node: Pick<ScrollViewInstance, "scrollTo"> | null) => {
     view.current = node;
     // A scroll view that is new starts at its top.
     metrics.current.offset = null;

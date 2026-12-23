@@ -33,7 +33,7 @@ function usePageScrollMore(
   contentContainerStyle: ScrollViewProps["contentContainerStyle"],
   onScroll: ScrollViewProps["onScroll"],
 ) {
-  const padding = Number(StyleSheet.flatten([styles.content, contentContainerStyle]).paddingBottom) || 0;
+  const padding = Number(StyleSheet.flatten([styles.content, contentContainerStyle])?.paddingBottom) || 0;
   const footer = padding >= FOOTER_PADDING ? FOOTER_HEIGHT : 0;
   const { scrollProps, more, scrollToEnd } = useScrollMore({
     underHeader: true,

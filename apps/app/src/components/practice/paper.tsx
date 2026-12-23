@@ -1,6 +1,13 @@
 import { SymbolView } from "expo-symbols";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import {
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type ScrollViewInstance,
+  type ViewInstance,
+} from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import Animated, { useAnimatedRef } from "react-native-reanimated";
 
@@ -127,14 +134,14 @@ export function Paper({
   );
 
   // The picked blank or question is brought into view.
-  const passageBody = useRef<View>(null);
-  const sideBody = useRef<View>(null);
+  const passageBody = useRef<ViewInstance>(null);
+  const sideBody = useRef<ViewInstance>(null);
   const [views] = useState(() => ({
-    blanks: new Map<number, View>(),
-    blocks: new Map<number, View>(),
+    blanks: new Map<number, ViewInstance>(),
+    blocks: new Map<number, ViewInstance>(),
   }));
   const onBlank = useCallback(
-    (at: number, view: View | null) => {
+    (at: number, view: ViewInstance | null) => {
       if (view) views.blanks.set(at, view);
       else views.blanks.delete(at);
     },
@@ -148,7 +155,7 @@ export function Paper({
     seen.current = round.step;
     // After the layout the change made has settled.
     const frame = requestAnimationFrame(() => {
-      const bring = (view: View | undefined, body: View | null, show: typeof showText) => {
+      const bring = (view: ViewInstance | undefined, body: ViewInstance | null, show: typeof showText) => {
         if (view && body) view.measureLayout(body, (_x, y, _width, height) => show(y, height));
       };
       bring(views.blanks.get(round.step), passageBody.current, showText);
@@ -163,7 +170,7 @@ export function Paper({
   const scroller = useMemo(() => ({ view: textView, position }), [textView, position]);
   const attachText = useCallback(
     (node: Animated.ScrollView | null) => {
-      followText(node as unknown as ScrollView | null);
+      followText(node as unknown as ScrollViewInstance | null);
       if (node) textView(node);
     },
     [followText, textView],

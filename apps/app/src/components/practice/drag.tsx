@@ -9,7 +9,14 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import {
+  StyleSheet,
+  Text,
+  View,
+  type StyleProp,
+  type ViewInstance,
+  type ViewStyle,
+} from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   runOnJS,
@@ -46,7 +53,7 @@ interface Rect {
 }
 
 interface Zone {
-  view: View;
+  view: ViewInstance;
   scrolls: boolean;
 }
 
@@ -96,7 +103,7 @@ export function DragLayer<T>({
   style?: StyleProp<ViewStyle>;
   children: ReactNode;
 }) {
-  const root = useRef<View>(null);
+  const root = useRef<ViewInstance>(null);
   const [zones] = useState(() => new Map<ZoneId, Zone>());
   const [label, setLabel] = useState<string | null>(null);
   const lifted = useSharedValue("");
@@ -120,7 +127,7 @@ export function DragLayer<T>({
       if (scroller) {
         const { offset, end } = scroller.position();
         scroll.set({ at: offset, from: offset, end });
-        (scroller.view.current as unknown as View | null)?.measureInWindow((_x, y, _w, height) =>
+        (scroller.view.current as unknown as ViewInstance | null)?.measureInWindow((_x, y, _w, height) =>
           frame.set({ top: y, bottom: y + height }),
         );
       }
@@ -228,7 +235,7 @@ export function useDropZone(id: ZoneId, { disabled = false, scrolls = false } = 
   const zones = layer?.zones;
   const hover = layer?.hover;
   const ref = useCallback(
-    (view: View | null) => {
+    (view: ViewInstance | null) => {
       if (view && !disabled) zones?.set(id, { view, scrolls });
       else zones?.delete(id);
     },

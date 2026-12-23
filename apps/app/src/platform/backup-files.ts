@@ -10,7 +10,7 @@ export async function exportBackupFile(backup: unknown): Promise<void> {
   const file = new File(Paths.cache, filename);
   if (file.exists) file.delete();
   file.create();
-  file.write(JSON.stringify(backup));
+  await file.write(JSON.stringify(backup));
   await Sharing.shareAsync(file.uri, {
     mimeType: "application/json",
     UTI: "public.json",

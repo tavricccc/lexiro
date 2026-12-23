@@ -3,7 +3,7 @@ import { Stack } from "expo-router";
 import { largeTitleOptions } from "@/components/stack-options";
 
 // A round opened from outside the history still has progress to go back to.
-export const unstable_settings = { initialRouteName: "index" };
+export const unstable_settings = { anchor: "index" };
 
 export default function ProgressLayout() {
   return (
